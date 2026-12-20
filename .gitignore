@@ -1,0 +1,67 @@
+# ---- Gradle ----
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# ---- 本地配置（不得入库）----
+local.properties
+**/local.properties
+key.properties
+
+# ---- 签名密钥（不得入库）----
+*.keystore
+*.jks
+*.p12
+*.p8
+signing/
+
+# ---- IDE ----
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+*.swp
+
+# ---- 构建产物（不得入库）----
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+bin/
+gen/
+outputs/
+captures/
+.intermediates/
+
+# ---- 覆盖率与日志 ----
+*.exec
+coverage/
+*.log
+npm-debug.log*
+
+# ---- 环境变量与密钥文件（不得入库）----
+.env
+.env.*
+secrets/
+*.key
+*.pem
+*.cert
+credentials.json
+
+# ---- Kotlin ----
+.kotlin/
+.kotlin_module
+
+# ---- 隐私数据（不得入库）----
+# 用户数据、抓取数据、诊断包一律不入库
+userdata/
+diagnostics/
+*.har
+*.mmdb
+
+# ---- 操作系统 ----
+.DS_Store
+Thumbs.db
+desktop.ini

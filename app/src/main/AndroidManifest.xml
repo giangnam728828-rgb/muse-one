@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  MUSE ONE 应用壳清单（初始化阶段）。
+  功能权限与 UI 组件待产品方向确定、主管 AI 下发任务书后按需添加，
+  本阶段不声明任何功能权限，不包含任何 UI 实现。
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" />
