@@ -11,6 +11,8 @@ jobs:
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: 仓库结构校验
         run: bash scripts/validate_structure.sh
@@ -34,10 +36,18 @@ jobs:
           java-version: '21'
 
       - name: 安装 Android SDK (API 35)
-        uses: subosito/setup-android@v3
-        with:
-          api-level: 35
-          build-tools: 35.0.0
+        run: |
+          set -euo pipefail
+          ANDROID_HOME=/opt/android-sdk
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          curl -sSL --max-time 300 -o /tmp/cmdtools.zip \
+            https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+          unzip -q /tmp/cmdtools.zip -d "$ANDROID_HOME/cmdline-tools"
+          mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
+            "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
 
       - name: Gradle 配置校验（./gradlew help）
         run: ./gradlew help --no-daemon --stacktrace
