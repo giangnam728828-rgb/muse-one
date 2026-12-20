@@ -44,7 +44,7 @@
 
 ## 阶段一：仓库初始化（本次）
 
-- [x] 私有仓库创建（giangnam728828-rgb/muse-one）
+- [x] 仓库创建（giangnam728828-rgb/muse-one；2026-12-21 经人类负责人决定设为公开）
 - [x] Android 项目目录结构建立（app + 五个核心模块骨架）
 - [x] README.md 创建
 - [x] AI 角色分工规范（docs/AI_ROLES.md）
