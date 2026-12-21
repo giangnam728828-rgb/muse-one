@@ -116,6 +116,81 @@ class FavoriteModelsTest {
     }
 
     @Test
+    fun localFavorite_canOptionallyLinkToLocalAudio() {
+        val draft = FavoriteTrackDraft(
+            source = FavoriteSource.Local("local-entry-001"),
+            title = "Linked Audio Track",
+            artist = "MUSE",
+            localAudioId = "audio-001",
+        )
+        assertEquals("audio-001", draft.localAudioId)
+
+        val ordinaryDraft = FavoriteTrackDraft(
+            source = FavoriteSource.Local("local-entry-002"),
+            title = "Ordinary Local Track",
+            artist = "MUSE",
+        )
+        assertEquals(null, ordinaryDraft.localAudioId)
+
+        val track = FavoriteTrack(
+            favoriteId = 9L,
+            source = FavoriteSource.Local("local-entry-001"),
+            title = "Linked Audio Track",
+            artist = "MUSE",
+            localAudioId = "audio-001",
+            favoritedAtEpochMs = 1_700_000_000_000L,
+        )
+        assertEquals("audio-001", track.localAudioId)
+
+        val unlinked = track.copy(localAudioId = null)
+        assertEquals(null, unlinked.localAudioId)
+    }
+
+    @Test
+    fun providerFavorite_mustNotLinkToLocalAudio() {
+        assertThrows(IllegalArgumentException::class.java) {
+            FavoriteTrackDraft(
+                source = FavoriteSource.Provider(ProviderId("provider-a"), "track-001"),
+                title = "Frost Glass",
+                artist = "MUSE",
+                localAudioId = "audio-001",
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            FavoriteTrack(
+                favoriteId = 1L,
+                source = FavoriteSource.Provider(ProviderId("provider-a"), "track-001"),
+                title = "Frost Glass",
+                artist = "MUSE",
+                localAudioId = "audio-001",
+                favoritedAtEpochMs = 1_700_000_000_000L,
+            )
+        }
+    }
+
+    @Test
+    fun localAudioId_rejectsBlankValue() {
+        assertThrows(IllegalArgumentException::class.java) {
+            FavoriteTrackDraft(
+                source = FavoriteSource.Local("local-entry-001"),
+                title = "Frost Glass",
+                artist = "MUSE",
+                localAudioId = "   ",
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            FavoriteTrack(
+                favoriteId = 1L,
+                source = FavoriteSource.Local("local-entry-001"),
+                title = "Frost Glass",
+                artist = "MUSE",
+                localAudioId = " ",
+                favoritedAtEpochMs = 1_700_000_000_000L,
+            )
+        }
+    }
+
+    @Test
     fun domainResultSemanticsSupportMappingAndCallbacks() {
         var successSeen: Int? = null
         val mapped = DomainResult.Success(21).map { it * 2 }.onSuccess { successSeen = it }

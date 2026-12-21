@@ -6,7 +6,8 @@
 PROVIDER-STATUS-01 建立的平台接入状态与能力声明契约、PLAYBACK-OBSERVE-01 建立的播放状态响应式观察契约、
 LOCAL-LIBRARY-WIRING-01 建立的本地收藏应用装配、FAVORITES-USECASE-01 建立的本地收藏领域用例层、
 FAVORITES-USECASE-WIRING-01 建立的收藏 UseCase 应用层装配、FAVORITES-PRESENTATION-01 建立的本地收藏
-Presentation 层（ViewModel + Compose 页面 + 导航入口），以及 FAVORITES-LOCAL-ENTRY-01 建立的手动录入本地曲目功能：
+Presentation 层（ViewModel + Compose 页面 + 导航入口）、FAVORITES-LOCAL-ENTRY-01 建立的手动录入本地曲目功能，
+以及 LOCAL-AUDIO-DATA-01 建立的本地音频资源模型与 Room Schema v2：
 Compose 主题与设计 Token、Navigation Compose 导航入口、纯 Kotlin 领域模块、Version Catalog、Room 本地数据库及模块依赖原则。
 当前**不包含真实音乐平台业务**（不接入音乐平台、不实现搜索、播放、账号登录或云端同步）。
 
@@ -55,8 +56,9 @@ graph TD
 | `domain.search` | `MusicSearchQuery`、`MusicSearchPage`、`MusicSearchGateway` |
 | `domain.broker` | `MusicBroker`、`SearchMusicUseCase`、`PreparePlaybackUseCase` |
 | `domain.playback` | `PlaybackSource`、`PlaybackRequest`、`PlaybackCapability`、`PlaybackStatus`、`PlaybackSnapshot`、`PlaybackController` |
-| `domain.favorite` | `FavoriteSource`（`Provider` / `Local`）、`FavoriteTrackDraft`、`FavoriteTrack`、`AddFavoriteUseCase`、`RemoveFavoriteUseCase`、`ObserveFavoritesUseCase`、`GetFavoriteUseCase` |
-| `domain.repository` | `MusicRepository`、`ProviderCatalogRepository`、`FavoriteRepository` |
+| `domain.favorite` | `FavoriteSource`（`Provider` / `Local`）、`FavoriteTrackDraft`、`FavoriteTrack`（可选 `localAudioId`）、`AddFavoriteUseCase`、`RemoveFavoriteUseCase`、`ObserveFavoritesUseCase`、`GetFavoriteUseCase` |
+| `domain.localaudio` | `LocalAudioFile`（独立本地音频资源模型，`contentUri` 为纯字符串） |
+| `domain.repository` | `MusicRepository`、`ProviderCatalogRepository`、`FavoriteRepository`、`LocalAudioRepository` |
 | `domain.result` | `DomainResult`（Success/Failure）、`DomainError` 及 `map/onSuccess/onFailure` |
 
 `core-domain` 公开接口暴露 `Flow`，因此在 `core-domain/build.gradle.kts` 以 `api(libs.kotlinx.coroutines.core)` 声明生产 API 依赖。
@@ -127,10 +129,10 @@ FavoriteRepository（core-domain 契约）
 FavoriteRepositoryImpl（core-data）
         │  Room 事务 + 异常 → DomainError 映射（Cancelation 透传，不记录收藏内容日志）
         ▼
-FavoriteDao  ──►  MuseDatabase（version = 1，exportSchema = true）
+FavoriteDao  ──►  MuseDatabase（version = 2，exportSchema = true，AutoMigration 1→2）
                         │
-                        ▼
-               SQLite 表 favorite_tracks（仅应用本地数据库）
+                        ├── SQLite 表 favorite_tracks（含可空 audioId 外键）
+                        └── SQLite 表 local_audio_files（独立音频资源）
 ```
 
 - **来源身份模型**：`FavoriteSource.Provider(providerId, providerTrackId)` 与
@@ -150,9 +152,17 @@ FavoriteDao  ──►  MuseDatabase（version = 1，exportSchema = true）
   数据库异常统一映射为 `DomainError.Unavailable`，不泄漏 Room 异常。
 - **观察**：`observeFavorites()` 基于 Room `Flow` + `catch`，数据库异常转成领域错误，列表移除/新增自动更新。
 - **Schema 与迁移**：Room Gradle Plugin `androidx.room` 2.6.1 配置 `schemaDirectory("$projectDir/schemas")`；
-  v1 Schema 提交在 `core-data/schemas/com.giangnam728828.museone.coredata.local.MuseDatabase/1.json`，
-  并挂载为 `androidTest` assets 供 `MigrationTestHelper` 使用。**未配置**任何破坏性迁移策略，
-  后续版本升级须通过可测试 Migration 完成。
+  v1/v2 Schema 分别提交在 `core-data/schemas/.../MuseDatabase/1.json` 与 `2.json`，
+  并挂载为 `androidTest` assets 供 `MigrationTestHelper` 使用。**未配置**任何破坏性迁移策略。
+
+### 本地音频资源模型与 Schema v2（LOCAL-AUDIO-DATA-01）
+
+- **领域模型**：`LocalAudioFile(audioId, contentUri, displayName, mimeType?, durationMs?, titleFallback, importedAtEpochMs)` 位于 `domain.localaudio`；`audioId`、`contentUri`、`displayName`、`titleFallback` 非空，`durationMs` 非负且可空，`mimeType` 可空；不引入 Android `Uri`，不执行文件 I/O。
+- **Repository 契约**：`LocalAudioRepository` 提供 `registerAudioFile`（按 `audioId` 幂等）、`getAudioFile`、`observeAudioFiles`（Flow，按 `importedAtEpochMs DESC, audioId DESC`）、`removeAudioFile`；实现 `LocalAudioRepositoryImpl` 位于 `core-data`，数据库异常映射为 `DomainError.Unavailable`，`CancellationException` 透传；不记录用户音频元数据日志，不执行复制/下载/扫描/SAF 授权。
+- **收藏关联**：`FavoriteTrackDraft` / `FavoriteTrack` 增加可选 `localAudioId`（默认 `null`）；普通手动录入收藏保持 `null`；`FavoriteSource.Local` 可关联本地音频，`FavoriteSource.Provider` 禁止关联（构造校验拒绝）；`contentUri` 不写入 `artworkUri`；既有来源身份与幂等规则不变；导入音频不自动创建收藏。
+- **表结构**：新增 `local_audio_files`（主键 `audioId`，索引 `index_local_audio_files_sort(importedAtEpochMs, audioId)`）；`favorite_tracks` 新增可空 `audioId`、索引 `index_favorite_tracks_audio_id` 与外键 `FOREIGN KEY(audioId) REFERENCES local_audio_files(audioId) ON DELETE SET NULL`。
+- **v1 → v2 迁移**：使用 Room `@Database(autoMigrations = [AutoMigration(from = 1, to = 2)])` 生成加性迁移：先创建 `local_audio_files` 表与索引，再重建 `favorite_tracks` 增加 `audioId` 及相关约束、复制既有收藏（旧记录 `audioId = NULL`）并重建原索引；无破坏性迁移配置。删除音频资源时关联收藏保留、`audioId` 自动置空。
+- **应用装配**：`AppContainer` 新增延迟初始化的 `localAudioRepository: LocalAudioRepository`（`LocalAudioRepositoryImpl(database)`），不引入 DI 框架，不在启动时扫描文件或初始化播放器。
 
 ## 7. 本地收藏领域用例层（FAVORITES-USECASE-01）
 
@@ -206,7 +216,7 @@ AppContainer（app/di，应用依赖装配入口，接收 Context 并使用 appl
 ```
 
 - **Application 是应用级容器持有者：** `MuseOneApplication` 在 `AndroidManifest.xml` 的 `<application android:name=".MuseOneApplication">` 注册，在 `onCreate()` 创建 `AppContainer` 并通过公开只读属性 `container` 提供访问；`onCreate()` 不执行任何数据库查询或写入，不承担收藏业务。
-- **AppContainer 是应用依赖装配入口：** 接收 `Context` 并统一使用 `applicationContext`；提供延迟初始化的 `database: MuseDatabase`、`favoriteRepository: FavoriteRepository` 以及四个收藏 UseCase（见下节）。
+- **AppContainer 是应用依赖装配入口：** 接收 `Context` 并统一使用 `applicationContext`；提供延迟初始化的 `database: MuseDatabase`、`favoriteRepository: FavoriteRepository`、`localAudioRepository: LocalAudioRepository` 以及四个收藏 UseCase（见下节）。
 - **FavoriteRepository 由 core-data 实现：** 实际实现为 `FavoriteRepositoryImpl`；`FavoriteRepository` 类型来自 `core-domain`，Room 类型只出现在 `app`/`core-data`，不泄漏到 `core-domain`/`core-ui`。
 - **MuseDatabase 使用现有单例机制：** 继续复用 `MuseDatabase.getInstance(context)`，不在每个 Activity/Composable 中单独创建数据库。
 - **延迟初始化与线程安全：** 数据库和 Repository 均通过 `lazy(LazyThreadSafetyMode.SYNCHRONIZED)` 延迟创建；同一 `AppContainer` 生命周期内重复获取返回同一实例；Application 创建时不访问数据库。
@@ -258,12 +268,12 @@ AppContainer（app/di，应用依赖装配入口，接收 Context 并使用 appl
 
 - **JVM 单元测试**：
   - `core-domain/src/test/kotlin`：领域模型校验、`DomainResult` 变换、基础用例逻辑、收藏模型/来源身份校验与隔离、收藏用例层（四个 UseCase 委托/错误透传/Flow 响应式）、平台接入状态与能力声明、播放状态观察契约、播放来源契约（Provider / LocalAudio 身份与 PlaybackRequest 携带两种来源）；
-  - `core-data/src/test/kotlin`：Domain ↔ Entity Mapper、来源身份列映射与跨 Provider/Local 隔离；
+  - `core-data/src/test/kotlin`：Domain ↔ Entity Mapper（含 `localAudioId` ↔ `audioId` 映射）、来源身份列映射与跨 Provider/Local 隔离、`LocalAudioRepositoryImpl` 注册/查询/删除/Flow/异常映射/取消传播；
   - `app/src/test/kotlin`：导航路由定义校验、`AppContainer` 延迟初始化、Repository/UseCase 实例复用与四个 UseCase 委托同一 Fake 仓库（轻量接线测试）、
     `FavoritesViewModelTest`（12 项：初始 Loading、列表/空态/错误映射、重试重新订阅恢复、添加/删除事件与失败透传、防重复提交、取消传播、订阅共享与停止超时后重订阅）、
     `LocalTrackEntryViewModelTest`（19 项：初始表单、必填/时长校验与边界、trim/可选字段透传、UUID v4 与重复录入差异、Saved/Failed 事件、失败保留表单、Saving 防重、Draft 异常捕获、保存后观察 Flow 更新）。
 - **Android Instrumented 测试**：
-  - `core-data/src/androidTest/kotlin`：内存 Room 数据库的收藏添加/查询/删除/重复添加幂等/跨 Provider 隔离/Local 唯一性/列表排序/空库/唯一约束/Flow 观察，以及 v1 Schema 创建与验证（`MigrationTestHelper`）；
+  - `core-data/src/androidTest/kotlin`：内存 Room 数据库的收藏添加/查询/删除/重复添加幂等/跨 Provider 隔离/Local 唯一性/列表排序/空库/唯一约束/Flow 观察；本地音频注册/查询/删除/幂等、外键约束、删除音频后收藏保留且 `audioId = NULL`；`MigrationTestHelper` 验证 v1/v2 Schema、v1 → v2 迁移旧数据保留与 v2 外键；
   - `app/src/androidTest/kotlin`：首页渲染、导航跳转与返回（含收藏页）、Light/Dark 主题渲染；本地收藏应用装配（Application 持有 Container、Container 提供并复用 Repository、复用应用级数据库单例、延迟初始化与收藏读写往返）；
     `FavoritesScreenTest`（Loading/空态/列表与来源展示/删除交互/Pending 禁用/错误重试/手动录入入口/返回）、
     `LocalTrackEntryScreenTest`（录入页展示、必填与时长错误反馈、保存中禁用、保存成功反馈、提交错误、输入/保存/返回交互；均仅编译，需模拟器/真机执行）；
@@ -274,7 +284,7 @@ AppContainer（app/di，应用依赖装配入口，接收 Context 并使用 appl
 ## 11. 已知限制
 
 - `core-adapters`、`core-player`、`core-auth` 目前仅完成依赖与基础结构，未实现真实平台/播放/登录业务；
-- `core-data` 已实现本地收藏 Room 持久化，但无音乐平台接入、无云端同步、无本地音频文件扫描；
+- `core-data` 已实现本地收藏与本地音频资源（Schema v2）Room 持久化，但无 SAF 导入、无音频文件复制/扫描、无 Media3 播放实现、无音乐平台接入、无云端同步；
 - 应用仅声明必要的 launcher Activity，Manifest 不主动声明任何功能权限（网络/存储/麦克风/位置等）；
 - 构建环境当前由 AGP 8.7.3 默认选择 Build-Tools 34.0.0（CI 预装 35.0.0）；如需强制固定
   Build-Tools 35.0.0，需主管 AI 另行授权调整模块 Gradle 配置。

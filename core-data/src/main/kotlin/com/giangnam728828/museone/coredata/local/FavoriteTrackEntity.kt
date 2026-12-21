@@ -2,11 +2,20 @@ package com.giangnam728828.museone.coredata.local
 
 import androidx.room.ColumnInfo
 import androidx.room.Entity
+import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
 @Entity(
     tableName = "favorite_tracks",
+    foreignKeys = [
+        ForeignKey(
+            entity = LocalAudioFileEntity::class,
+            parentColumns = ["audioId"],
+            childColumns = ["audioId"],
+            onDelete = ForeignKey.SET_NULL,
+        ),
+    ],
     indices = [
         Index(
             value = ["sourceType", "sourceNamespace", "sourceItemId"],
@@ -16,6 +25,10 @@ import androidx.room.PrimaryKey
         Index(
             value = ["favoritedAtEpochMs", "id"],
             name = "index_favorite_tracks_sort",
+        ),
+        Index(
+            value = ["audioId"],
+            name = "index_favorite_tracks_audio_id",
         ),
     ],
 )
@@ -41,4 +54,6 @@ data class FavoriteTrackEntity(
     val artworkUri: String?,
     @ColumnInfo(name = "favoritedAtEpochMs")
     val favoritedAtEpochMs: Long,
+    @ColumnInfo(name = "audioId")
+    val audioId: String? = null,
 )

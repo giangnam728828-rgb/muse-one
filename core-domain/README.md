@@ -8,8 +8,9 @@
 - 定义搜索请求 / 结果模型（`MusicSearchQuery`、`MusicSearchPage`、`MusicSearchGateway`）；
 - 定义 Music Broker 接口与基础用例结构（`MusicBroker`、`SearchMusicUseCase`、`PreparePlaybackUseCase`）；
 - 定义播放来源、播放请求、播放能力与播放控制器契约（`PlaybackSource`、`PlaybackRequest`，含 `PlaybackController.observeSnapshot(): Flow<PlaybackSnapshot>` 响应式状态观察）；
-- 定义数据仓库契约（`MusicRepository`、`ProviderCatalogRepository`、`FavoriteRepository`）；
-- 定义本地收藏领域模型（`FavoriteSource`、`FavoriteTrackDraft`、`FavoriteTrack`）与业务用例；
+- 定义数据仓库契约（`MusicRepository`、`ProviderCatalogRepository`、`FavoriteRepository`、`LocalAudioRepository`）；
+- 定义本地音频资源模型（`LocalAudioFile`）；
+- 定义本地收藏领域模型（`FavoriteSource`、`FavoriteTrackDraft`、`FavoriteTrack`，可选 `localAudioId` 关联本地音频）与业务用例；
 - 定义领域结果类型与错误类型（`DomainResult`、`DomainError`）。
 
 ## 依赖约束
@@ -24,6 +25,7 @@
 core-domain/src/main/kotlin/com/giangnam728828/museone/domain/
 ├── broker/       # Music Broker 接口与基础用例
 ├── favorite/     # 收藏领域模型、Favorite 用例（FavoriteUseCases）与契约
+├── localaudio/   # 本地音频资源领域模型（LocalAudioFile）
 ├── model/        # 音乐实体模型
 ├── playback/     # 播放来源、播放请求与能力契约
 ├── provider/     # 平台适配契约、接入授权状态与能力声明
@@ -59,6 +61,14 @@ core-domain/src/test/kotlin/  # 纯 JVM 单元测试
 - `PlaybackSource.LocalAudio(localAudioId: String, uri: String? = null)`：本地音频文件来源，不需要 `ProviderId`；`localAudioId` 为稳定非空身份标识（不依赖标题/艺人），`uri` 为可选本地资源引用字符串，本阶段仅保存字符串，不解析、不访问、不下载。
 - 两种来源为互斥的 sealed 变体，不会混淆；不得使用虚构 `ProviderId` 代表本地文件，也不得把 `providerId` 改为 nullable。
 - 仅使用纯 Kotlin 类型，不引入 Android `Uri`、`Media3` 或 Android `Context`；`PlaybackSnapshot`、`PlaybackStatus`、`PlaybackController` 职责不变。
+
+## 本地音频资源契约（LOCAL-AUDIO-DATA-01）
+
+- `LocalAudioFile`（`domain.localaudio`）：独立于收藏记录的本地音频资源模型，字段 `audioId`（非空身份）、`contentUri`（非空字符串引用，不使用 Android `Uri`）、`displayName`（非空）、`mimeType`（可空）、`durationMs`（可空且非负）、`titleFallback`（非空）、`importedAtEpochMs`（非负）。领域层不执行文件 I/O。
+- `LocalAudioRepository`（`domain.repository`）：`registerAudioFile`（相同 `audioId` 幂等返回已有记录）、`getAudioFile`（不存在返回 `NotFound`）、`observeAudioFiles`（`Flow`，按导入时间倒序、audioId 倒序）、`removeAudioFile`（不存在返回 `NotFound`）。
+- 删除音频资源保留关联收藏：仅将收藏的 `localAudioId` 置空，不删除用户收藏元数据（数据库外键 `ON DELETE SET NULL`）。
+- `FavoriteTrackDraft` / `FavoriteTrack` 增加可选 `localAudioId`：普通手动录入收藏为 `null`；`FavoriteSource.Local` 可关联有效音频；`FavoriteSource.Provider` **不得**关联本地音频（构造校验拒绝）；`FavoriteSource.Local` 仍表示本地元数据来源，不得替换为音频 URI；不得把 `contentUri` 写入 `artworkUri`。
+- 导入音频资源不自动创建收藏；既有收藏来源身份与幂等规则保持不变。
 
 ## 本地收藏领域用例层（FAVORITES-USECASE-01）
 

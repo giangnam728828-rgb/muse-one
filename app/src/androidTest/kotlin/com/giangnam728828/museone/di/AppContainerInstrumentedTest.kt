@@ -4,6 +4,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.giangnam728828.museone.MuseOneApplication
 import com.giangnam728828.museone.coredata.local.FavoriteRepositoryImpl
+import com.giangnam728828.museone.coredata.local.LocalAudioRepositoryImpl
 import com.giangnam728828.museone.coredata.local.MuseDatabase
 import com.giangnam728828.museone.domain.favorite.FavoriteSource
 import com.giangnam728828.museone.domain.favorite.FavoriteTrackDraft
@@ -44,6 +45,14 @@ class AppContainerInstrumentedTest {
     }
 
     @Test
+    fun container_providesAndReusesLocalAudioRepository() {
+        val container = app.container
+        val first = container.localAudioRepository
+        assertTrue(first is LocalAudioRepositoryImpl)
+        assertSame(first, container.localAudioRepository)
+    }
+
+    @Test
     fun container_usesApplicationScopedDatabaseSingletonAndRepositoryRoundTrip() = runBlocking {
         val container = app.container
         assertSame(MuseDatabase.getInstance(app), container.database)
@@ -78,11 +87,17 @@ class AppContainerInstrumentedTest {
         val container = AppContainer(app)
         assertFalse(container.isDatabaseInitialized)
         assertFalse(container.isFavoriteRepositoryInitialized)
+        assertFalse(container.isLocalAudioRepositoryInitialized)
 
         val repository = container.favoriteRepository
         assertTrue(container.isFavoriteRepositoryInitialized)
         assertTrue(container.isDatabaseInitialized)
+        assertFalse(container.isLocalAudioRepositoryInitialized)
         assertSame(repository, container.favoriteRepository)
         assertSame(MuseDatabase.getInstance(app), container.database)
+
+        val audioRepository = container.localAudioRepository
+        assertTrue(container.isLocalAudioRepositoryInitialized)
+        assertSame(audioRepository, container.localAudioRepository)
     }
 }

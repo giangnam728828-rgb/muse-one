@@ -46,6 +46,7 @@ internal object FavoriteTrackMapper {
             durationMs = draft.durationMs,
             artworkUri = draft.artworkUri,
             favoritedAtEpochMs = favoritedAtEpochMs,
+            audioId = draft.localAudioId,
         )
     }
 
@@ -75,6 +76,7 @@ internal object FavoriteTrackMapper {
             durationMs = entity.durationMs,
             artworkUri = entity.artworkUri,
             favoritedAtEpochMs = entity.favoritedAtEpochMs,
+            localAudioId = entity.audioId,
         )
     }
 }
