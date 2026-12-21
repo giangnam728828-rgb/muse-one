@@ -30,6 +30,7 @@ class FavoritesScreenTest {
         onRemoveFavorite: (Long) -> Unit = {},
         onRetry: () -> Unit = {},
         onBack: () -> Unit = {},
+        onOpenLocalEntry: () -> Unit = {},
     ) {
         composeRule.setContent {
             MuseTheme {
@@ -39,6 +40,7 @@ class FavoritesScreenTest {
                         onRemoveFavorite = onRemoveFavorite,
                         onRetry = onRetry,
                         onBack = onBack,
+                        onOpenLocalEntry = onOpenLocalEntry,
                     )
                 }
             }
@@ -132,6 +134,19 @@ class FavoritesScreenTest {
         composeRule.onNodeWithTag(FAVORITES_RETRY_TEST_TAG).performClick()
 
         assertTrue(retried)
+    }
+
+    @Test
+    fun manualEntryAction_invokesCallback() {
+        var opened = false
+        setContent(
+            uiState = FavoritesUiState.Success(tracks = emptyList()),
+            onOpenLocalEntry = { opened = true },
+        )
+
+        composeRule.onNodeWithTag(FAVORITES_MANUAL_ENTRY_TEST_TAG).performClick()
+
+        assertTrue(opened)
     }
 
     @Test

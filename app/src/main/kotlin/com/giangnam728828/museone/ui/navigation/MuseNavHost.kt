@@ -13,6 +13,9 @@ import com.giangnam728828.museone.MuseOneApplication
 import com.giangnam728828.museone.ui.favorites.FavoritesRoute
 import com.giangnam728828.museone.ui.favorites.FavoritesViewModel
 import com.giangnam728828.museone.ui.favorites.FavoritesViewModelFactory
+import com.giangnam728828.museone.ui.favorites.LocalTrackEntryRoute
+import com.giangnam728828.museone.ui.favorites.LocalTrackEntryViewModel
+import com.giangnam728828.museone.ui.favorites.LocalTrackEntryViewModelFactory
 import com.giangnam728828.museone.ui.home.HomeScreen
 import com.giangnam728828.museone.ui.reserved.ReservedScreen
 
@@ -46,6 +49,22 @@ fun MuseNavHost(
             FavoritesRoute(
                 viewModel = favoritesViewModel,
                 onBack = { navController.popBackStack() },
+                onOpenLocalEntry = { navController.navigate(MuseDestination.ROUTE_LOCAL_TRACK_ENTRY) },
+            )
+        }
+        composable(MuseDestination.ROUTE_LOCAL_TRACK_ENTRY) {
+            val application = LocalContext.current.applicationContext as MuseOneApplication
+            val container = application.container
+            val factory = remember(container) {
+                LocalTrackEntryViewModelFactory(
+                    addFavoriteUseCase = container.addFavoriteUseCase,
+                )
+            }
+            val entryViewModel: LocalTrackEntryViewModel = viewModel(factory = factory)
+            LocalTrackEntryRoute(
+                viewModel = entryViewModel,
+                onBack = { navController.popBackStack() },
+                onSaved = { navController.popBackStack() },
             )
         }
         composable(MuseDestination.ROUTE_RESERVED) {

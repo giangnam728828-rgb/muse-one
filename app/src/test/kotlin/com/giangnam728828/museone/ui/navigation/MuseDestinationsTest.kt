@@ -17,6 +17,7 @@ class MuseDestinationsTest {
         val routes = listOf(
             MuseDestination.Home.route,
             MuseDestination.Favorites.route,
+            MuseDestination.LocalTrackEntry.route,
             MuseDestination.Reserved.route,
         )
         assertTrue(routes.all { it.isNotBlank() })
