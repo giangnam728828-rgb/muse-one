@@ -7,7 +7,7 @@
 - 定义平台接入授权状态与保守能力声明：默认零能力，未授权状态不得声明真实平台能力；
 - 定义搜索请求 / 结果模型（`MusicSearchQuery`、`MusicSearchPage`、`MusicSearchGateway`）；
 - 定义 Music Broker 接口与基础用例结构（`MusicBroker`、`SearchMusicUseCase`、`PreparePlaybackUseCase`）；
-- 定义播放请求、播放能力与播放控制器契约；
+- 定义播放请求、播放能力与播放控制器契约（含 `PlaybackController.observeSnapshot(): Flow<PlaybackSnapshot>` 响应式状态观察）；
 - 定义数据仓库契约（`MusicRepository`、`ProviderCatalogRepository`）；
 - 定义领域结果类型与错误类型（`DomainResult`、`DomainError`）。
 
@@ -42,3 +42,10 @@ core-domain/src/test/kotlin/  # 纯 JVM 单元测试
   构造参数校验会拒绝该配置。
 - 截至本任务，QQ 音乐、网易云音乐、酷狗音乐、酷我音乐、咪咕音乐均未获得任何授权、均未接入；
   官方客户端跳转不等同于 API 或 SDK 授权，不能据此声明能力或调用接口。
+
+## 播放状态观察契约（PLAYBACK-OBSERVE-01）
+
+- `PlaybackSnapshot` 是统一播放状态快照模型，构造时校验位置/时长非负；
+- `PlaybackController.snapshot` 用于读取当前快照，`PlaybackController.observeSnapshot(): Flow<PlaybackSnapshot>` 用于通过 Flow 持续观察快照变化（订阅后获得当前状态并接收后续变化，取消收集即停止订阅）；
+- 领域层只定义接口，不绑定 `StateFlow`、`SharedFlow`、Android 生命周期或 Media3，也不承诺后台播放、跨进程同步、精确进度刷新频率或恢复能力；
+- 未来由 `core-player` 实现状态发布，`app`/UI 层订阅展示。

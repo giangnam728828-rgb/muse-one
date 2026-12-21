@@ -3,6 +3,7 @@ package com.giangnam728828.museone.domain.playback
 import com.giangnam728828.museone.domain.model.MusicTrack
 import com.giangnam728828.museone.domain.model.ProviderId
 import com.giangnam728828.museone.domain.result.DomainResult
+import kotlinx.coroutines.flow.Flow
 
 data class PlaybackRequest(
     val track: MusicTrack,
@@ -32,6 +33,12 @@ enum class PlaybackStatus {
     ERROR,
 }
 
+/**
+ * 统一播放状态快照。
+ *
+ * 所有播放状态（播放器内部或通过 [PlaybackController.observeSnapshot] 发布的状态）
+ * 都必须通过该模型表达，并满足其构造校验规则（位置/时长不可为负）。
+ */
 data class PlaybackSnapshot(
     val status: PlaybackStatus = PlaybackStatus.IDLE,
     val currentTrackId: String? = null,
@@ -46,10 +53,26 @@ data class PlaybackSnapshot(
 
 /**
  * 播放能力契约，由 core-player 实现；本阶段仅定义接口，不含真实播放逻辑。
+ *
+ * - [snapshot]：读取当前播放状态快照（一次性读取）。
+ * - [observeSnapshot]：持续观察播放状态变化（响应式订阅）。
+ *
+ * 领域层只定义契约，不绑定 StateFlow、SharedFlow、Android 生命周期或 Media3；
+ * 不承诺后台播放、跨进程同步、精确播放进度刷新频率或播放器恢复能力。
  */
 interface PlaybackController {
     val capability: PlaybackCapability
     val snapshot: PlaybackSnapshot
+
+    /**
+     * 响应式观察播放状态快照。
+     *
+     * 观察者订阅后应能获得当前播放状态，并在后续状态发生变化时收到新快照；
+     * 取消 Flow 收集后，具体实现应停止该观察者的订阅。
+     * 具体实现不得让状态观察依赖 UI 生命周期才能正常工作，
+     * 且发出的每个快照必须符合 [PlaybackSnapshot] 自身的数据校验规则。
+     */
+    fun observeSnapshot(): Flow<PlaybackSnapshot>
 
     suspend fun prepare(request: PlaybackRequest): DomainResult<Unit>
 
