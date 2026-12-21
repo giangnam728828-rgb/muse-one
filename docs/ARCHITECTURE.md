@@ -5,8 +5,8 @@
 本文件描述 APP-FOUNDATION-01 建立的应用基础架构、LOCAL-LIBRARY-01 建立的本地收藏持久化能力、
 PROVIDER-STATUS-01 建立的平台接入状态与能力声明契约、PLAYBACK-OBSERVE-01 建立的播放状态响应式观察契约、
 LOCAL-LIBRARY-WIRING-01 建立的本地收藏应用装配、FAVORITES-USECASE-01 建立的本地收藏领域用例层、
-FAVORITES-USECASE-WIRING-01 建立的收藏 UseCase 应用层装配，以及 FAVORITES-PRESENTATION-01 建立的本地收藏
-Presentation 层（ViewModel + Compose 页面 + 导航入口）：
+FAVORITES-USECASE-WIRING-01 建立的收藏 UseCase 应用层装配、FAVORITES-PRESENTATION-01 建立的本地收藏
+Presentation 层（ViewModel + Compose 页面 + 导航入口），以及 FAVORITES-LOCAL-ENTRY-01 建立的手动录入本地曲目功能：
 Compose 主题与设计 Token、Navigation Compose 导航入口、纯 Kotlin 领域模块、Version Catalog、Room 本地数据库及模块依赖原则。
 当前**不包含真实音乐平台业务**（不接入音乐平台、不实现搜索、播放、账号登录或云端同步）。
 
@@ -224,6 +224,14 @@ AppContainer（app/di，应用依赖装配入口，接收 Context 并使用 appl
 - **事件与操作：** 添加/删除统一经 `AtomicBoolean` 防重入 + `isPending` 状态驱动防重复提交；成功/失败通过独立 `SharedFlow<FavoritesEvent>` 发送 `Added` / `Removed(favoriteId)` / `Failed(error)`，仅用于 Snackbar 反馈，不作为列表数据源；列表始终来自观察 Flow，不做乐观移除。
 - **导航与 UI：** `MuseDestination.Favorites`（路由 `favorites`）；首页新增「查看本地收藏」入口。页面沿用 Crystal Frost Glass + Emerald Green 主题、`MuseGlassCard`、间距与字体 Token，包含标题、加载态、空态、列表（标题/艺人/专辑/时长/来源说明，Local 与 Provider 来源明确区分且标注未同步）、删除入口（Pending 时禁用）、错误与重试按钮、返回首页；不提供任何虚构播放行为或平台同步能力。
 
+### 手动录入本地曲目（FAVORITES-LOCAL-ENTRY-01）
+
+- **页面与状态：** `ui/favorites/` 下新增 `LocalTrackEntryViewModel`、`LocalTrackEntryUiState`（`LocalTrackEntryStatus`: `Idle` / `Saving` / `Saved` / `Error(message)`）、`LocalTrackEntryEvent`（`Saved` / `Failed(message)`）、`LocalTrackEntryViewModelFactory`、`LocalTrackEntryScreen` / `LocalTrackEntryRoute`，以及纯函数校验器 `LocalTrackFormValidator`。表单状态独立于 `FavoritesViewModel`。
+- **装配与导航：** 复用 `AppContainer.addFavoriteUseCase`，在 `MuseNavHost` 的 `local_track_entry` 路由中通过 `LocalTrackEntryViewModelFactory` 构造 ViewModel；收藏页新增「手动录入」按钮进入该路由，保存成功事件触发 `popBackStack()` 返回收藏页，保存中/保存后禁用保存按钮，未保存返回直接丢弃表单。`AppContainer` 与 `MuseOneApplication` 未改动，未引入 DI 框架或新依赖。
+- **身份与重复录入：** 每次表单校验通过并实际保存时调用 `UUID.randomUUID().toString()` 生成 UUID v4 作为 `FavoriteSource.Local(localEntryId = uuid)`，不使用标题/艺人哈希，不去重；同一首歌重复录入会产生不同 UUID 的独立记录。`FavoriteTrackDraft` 构造抛出的 `IllegalArgumentException` 在 ViewModel 边界捕获并转为 `Error` 状态与 `Failed` 事件。
+- **表单校验：** 标题/艺人 trim 后不能为空；专辑、封面 URI trim 后为空转 `null`；时长固定 `mm:ss`（分钟非负整数、秒 00–59、空串表示不填），换算使用 `Math.multiplyExact` / `Math.addExact` 防 Long 溢出；非法输入在对应字段内联报错并阻止提交，不抛出未捕获异常。
+- **保存流程：** 校验通过 → 生成 UUID → 构造 `FavoriteTrackDraft` → `AddFavoriteUseCase`；成功发 `Saved` 事件并返回收藏页，列表由 `ObserveFavoritesUseCase` 的 Flow 自动更新（不做乐观更新）；失败保留表单内容并显示错误与 `Failed` 事件；`Saving` 期间通过状态与 `AtomicBoolean` 防止重复提交。仅本地数据库保存，无网络、平台 API、授权或音源能力。
+
 ## 9. 设计 Token
 
 设计方向为 **Crystal Frost Glass + Emerald Green**，首版 Token 集中在 `core-ui/theme`：
@@ -244,11 +252,13 @@ AppContainer（app/di，应用依赖装配入口，接收 Context 并使用 appl
   - `core-domain/src/test/kotlin`：领域模型校验、`DomainResult` 变换、基础用例逻辑、收藏模型/来源身份校验与隔离、收藏用例层（四个 UseCase 委托/错误透传/Flow 响应式）、平台接入状态与能力声明、播放状态观察契约；
   - `core-data/src/test/kotlin`：Domain ↔ Entity Mapper、来源身份列映射与跨 Provider/Local 隔离；
   - `app/src/test/kotlin`：导航路由定义校验、`AppContainer` 延迟初始化、Repository/UseCase 实例复用与四个 UseCase 委托同一 Fake 仓库（轻量接线测试）、
-    `FavoritesViewModelTest`（12 项：初始 Loading、列表/空态/错误映射、重试重新订阅恢复、添加/删除事件与失败透传、防重复提交、取消传播、订阅共享与停止超时后重订阅）。
+    `FavoritesViewModelTest`（12 项：初始 Loading、列表/空态/错误映射、重试重新订阅恢复、添加/删除事件与失败透传、防重复提交、取消传播、订阅共享与停止超时后重订阅）、
+    `LocalTrackEntryViewModelTest`（19 项：初始表单、必填/时长校验与边界、trim/可选字段透传、UUID v4 与重复录入差异、Saved/Failed 事件、失败保留表单、Saving 防重、Draft 异常捕获、保存后观察 Flow 更新）。
 - **Android Instrumented 测试**：
   - `core-data/src/androidTest/kotlin`：内存 Room 数据库的收藏添加/查询/删除/重复添加幂等/跨 Provider 隔离/Local 唯一性/列表排序/空库/唯一约束/Flow 观察，以及 v1 Schema 创建与验证（`MigrationTestHelper`）；
   - `app/src/androidTest/kotlin`：首页渲染、导航跳转与返回（含收藏页）、Light/Dark 主题渲染；本地收藏应用装配（Application 持有 Container、Container 提供并复用 Repository、复用应用级数据库单例、延迟初始化与收藏读写往返）；
-    `FavoritesScreenTest`（Loading/空态/列表与来源展示/删除交互/Pending 禁用/错误重试/返回，仅编译，需模拟器/真机执行）；
+    `FavoritesScreenTest`（Loading/空态/列表与来源展示/删除交互/Pending 禁用/错误重试/手动录入入口/返回）、
+    `LocalTrackEntryScreenTest`（录入页展示、必填与时长错误反馈、保存中禁用、保存成功反馈、提交错误、输入/保存/返回交互；均仅编译，需模拟器/真机执行）；
   - 当前 CI 环境无 Android 模拟器：CI 执行 `:core-domain:test`、`:core-data:testDebugUnitTest`、
     `:app:testDebugUnitTest` 并编译 `:core-data:assembleDebugAndroidTest` 与 `:app:assembleDebugAndroidTest`，
     不运行 `connectedDebugAndroidTest`；实际运行需模拟器或真机。

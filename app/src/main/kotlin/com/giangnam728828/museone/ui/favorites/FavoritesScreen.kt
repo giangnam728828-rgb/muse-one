@@ -46,6 +46,7 @@ import com.giangnam728828.museone.domain.result.DomainError
 fun FavoritesRoute(
     viewModel: FavoritesViewModel,
     onBack: () -> Unit,
+    onOpenLocalEntry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -67,6 +68,7 @@ fun FavoritesRoute(
         onRemoveFavorite = viewModel::removeFavorite,
         onRetry = viewModel::retry,
         onBack = onBack,
+        onOpenLocalEntry = onOpenLocalEntry,
         snackbarHostState = snackbarHostState,
         modifier = modifier,
     )
@@ -82,6 +84,7 @@ fun FavoritesScreen(
     onRemoveFavorite: (Long) -> Unit,
     onRetry: () -> Unit,
     onBack: () -> Unit,
+    onOpenLocalEntry: () -> Unit,
     modifier: Modifier = Modifier,
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
 ) {
@@ -120,6 +123,15 @@ fun FavoritesScreen(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+
+            Button(
+                onClick = onOpenLocalEntry,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag(FAVORITES_MANUAL_ENTRY_TEST_TAG),
+            ) {
+                Text(text = "手动录入")
+            }
 
             when (uiState) {
                 FavoritesUiState.Loading -> LoadingContent()
@@ -323,6 +335,7 @@ const val FAVORITES_LIST_TEST_TAG = "favorites_list"
 const val FAVORITES_PENDING_TEST_TAG = "favorites_pending"
 const val FAVORITES_ERROR_TEST_TAG = "favorites_error"
 const val FAVORITES_RETRY_TEST_TAG = "favorites_retry"
+const val FAVORITES_MANUAL_ENTRY_TEST_TAG = "favorites_manual_entry_button"
 const val FAVORITE_REMOVE_TAG_PREFIX = "favorite_remove_"
 
 fun favoriteRemoveTestTag(favoriteId: Long): String = "$FAVORITE_REMOVE_TAG_PREFIX$favoriteId"
@@ -339,6 +352,7 @@ private fun FavoritesScreenPreview() {
                 onRemoveFavorite = {},
                 onRetry = {},
                 onBack = {},
+                onOpenLocalEntry = {},
             )
         }
     }
