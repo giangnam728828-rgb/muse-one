@@ -7,7 +7,7 @@
 - 定义平台接入授权状态与保守能力声明：默认零能力，未授权状态不得声明真实平台能力；
 - 定义搜索请求 / 结果模型（`MusicSearchQuery`、`MusicSearchPage`、`MusicSearchGateway`）；
 - 定义 Music Broker 接口与基础用例结构（`MusicBroker`、`SearchMusicUseCase`、`PreparePlaybackUseCase`）；
-- 定义播放请求、播放能力与播放控制器契约（含 `PlaybackController.observeSnapshot(): Flow<PlaybackSnapshot>` 响应式状态观察）；
+- 定义播放来源、播放请求、播放能力与播放控制器契约（`PlaybackSource`、`PlaybackRequest`，含 `PlaybackController.observeSnapshot(): Flow<PlaybackSnapshot>` 响应式状态观察）；
 - 定义数据仓库契约（`MusicRepository`、`ProviderCatalogRepository`、`FavoriteRepository`）；
 - 定义本地收藏领域模型（`FavoriteSource`、`FavoriteTrackDraft`、`FavoriteTrack`）与业务用例；
 - 定义领域结果类型与错误类型（`DomainResult`、`DomainError`）。
@@ -25,7 +25,7 @@ core-domain/src/main/kotlin/com/giangnam728828/museone/domain/
 ├── broker/       # Music Broker 接口与基础用例
 ├── favorite/     # 收藏领域模型、Favorite 用例（FavoriteUseCases）与契约
 ├── model/        # 音乐实体模型
-├── playback/     # 播放请求与能力契约
+├── playback/     # 播放来源、播放请求与能力契约
 ├── provider/     # 平台适配契约、接入授权状态与能力声明
 ├── repository/   # 数据仓库契约（含 FavoriteRepository）
 ├── result/       # DomainResult / DomainError
@@ -51,6 +51,14 @@ core-domain/src/test/kotlin/  # 纯 JVM 单元测试
 - `PlaybackController.snapshot` 用于读取当前快照，`PlaybackController.observeSnapshot(): Flow<PlaybackSnapshot>` 用于通过 Flow 持续观察快照变化（订阅后获得当前状态并接收后续变化，取消收集即停止订阅）；
 - 领域层只定义接口，不绑定 `StateFlow`、`SharedFlow`、Android 生命周期或 Media3，也不承诺后台播放、跨进程同步、精确进度刷新频率或恢复能力；
 - 未来由 `core-player` 实现状态发布，`app`/UI 层订阅展示。
+
+## 播放来源契约（PLAYBACK-SOURCE-CONTRACT-01）
+
+- `PlaybackRequest` 保留曲目元数据（`track: MusicTrack`），播放身份改由 `source: PlaybackSource` 明确表达，不再要求所有请求都携带 `ProviderId`。
+- `PlaybackSource.Provider(providerId: ProviderId, providerTrackId: String)`：平台曲目来源，`providerId` 非空、`providerTrackId` 非空；仅表达来源身份，不代表平台已获授权或具备真实播放能力。
+- `PlaybackSource.LocalAudio(localAudioId: String, uri: String? = null)`：本地音频文件来源，不需要 `ProviderId`；`localAudioId` 为稳定非空身份标识（不依赖标题/艺人），`uri` 为可选本地资源引用字符串，本阶段仅保存字符串，不解析、不访问、不下载。
+- 两种来源为互斥的 sealed 变体，不会混淆；不得使用虚构 `ProviderId` 代表本地文件，也不得把 `providerId` 改为 nullable。
+- 仅使用纯 Kotlin 类型，不引入 Android `Uri`、`Media3` 或 Android `Context`；`PlaybackSnapshot`、`PlaybackStatus`、`PlaybackController` 职责不变。
 
 ## 本地收藏领域用例层（FAVORITES-USECASE-01）
 
