@@ -7,10 +7,16 @@ on:
       - main
   workflow_dispatch:
 
+# 默认不授予任何权限，由各 Job 按需声明最小权限
+permissions: {}
+
 jobs:
   validate:
     name: 结构校验与密钥扫描
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - name: 检出代码
         uses: actions/checkout@v7
@@ -28,6 +34,8 @@ jobs:
   gradle-check:
     name: Gradle 配置校验
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: 检出代码
         uses: actions/checkout@v7
