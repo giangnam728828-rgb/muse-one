@@ -16,6 +16,7 @@ class MuseDestinationsTest {
     fun routes_areNonBlankAndUnique() {
         val routes = listOf(
             MuseDestination.Home.route,
+            MuseDestination.Favorites.route,
             MuseDestination.Reserved.route,
         )
         assertTrue(routes.all { it.isNotBlank() })

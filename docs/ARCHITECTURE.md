@@ -4,8 +4,9 @@
 
 本文件描述 APP-FOUNDATION-01 建立的应用基础架构、LOCAL-LIBRARY-01 建立的本地收藏持久化能力、
 PROVIDER-STATUS-01 建立的平台接入状态与能力声明契约、PLAYBACK-OBSERVE-01 建立的播放状态响应式观察契约、
-LOCAL-LIBRARY-WIRING-01 建立的本地收藏应用装配、FAVORITES-USECASE-01 建立的本地收藏领域用例层，
-以及 FAVORITES-USECASE-WIRING-01 建立的收藏 UseCase 应用层装配：
+LOCAL-LIBRARY-WIRING-01 建立的本地收藏应用装配、FAVORITES-USECASE-01 建立的本地收藏领域用例层、
+FAVORITES-USECASE-WIRING-01 建立的收藏 UseCase 应用层装配，以及 FAVORITES-PRESENTATION-01 建立的本地收藏
+Presentation 层（ViewModel + Compose 页面 + 导航入口）：
 Compose 主题与设计 Token、Navigation Compose 导航入口、纯 Kotlin 领域模块、Version Catalog、Room 本地数据库及模块依赖原则。
 当前**不包含真实音乐平台业务**（不接入音乐平台、不实现搜索、播放、账号登录或云端同步）。
 
@@ -211,6 +212,18 @@ AppContainer（app/di，应用依赖装配入口，接收 Context 并使用 appl
 - **延迟初始化：** 数据库、Repository 与四个 UseCase 均以 `lazy(LazyThreadSafetyMode.SYNCHRONIZED)` 创建；创建 `AppContainer` 或 `MuseOneApplication` 时不提前初始化任何一项，仅首次访问对应属性时装配；UseCase 首次访问会触发其依赖的 Repository 装配（生产实现中 Repository 构造需要数据库实例），不进行任何数据库查询或写入。
 - **范围说明：** 本任务未新增收藏 UI、ViewModel、DI 框架或任何平台能力；未来 ViewModel 通过应用容器获取 UseCase，不必自行创建 Repository。
 
+### 本地收藏 Presentation 层（FAVORITES-PRESENTATION-01）
+
+- **目录与组成：** `app/src/main/kotlin/.../ui/favorites/` 下包含 `FavoritesUiState`（`Loading` / `Success(tracks, isPending)` / `Error(error)`）、
+  `FavoritesEvent`（`Added` / `Removed` / `Failed`）、`FavoritesViewModel`、`FavoritesViewModelFactory` 与 `FavoritesScreen` / `FavoritesRoute`；
+  ViewModel 位于 `app` 模块，不新增业务模块。
+- **建图与装配：** `FavoritesViewModel` 通过构造注入 `AddFavoriteUseCase`、`RemoveFavoriteUseCase`、`ObserveFavoritesUseCase`，不直接创建 Repository/DAO/数据库；
+  `MuseNavHost` 在 `favorites` 路由中从 `MuseOneApplication.container` 读取三个共享 UseCase，经 `FavoritesViewModelFactory` 创建 ViewModel（仅在该路由被访问时触发容器延迟装配）。
+- **观察与重试：** 使用 `retryTrigger.flatMapLatest { flow { emit(Loading); observeFavoritesUseCase() ... } }` + `combine(isPending)` + `stateIn(viewModelScope, WhileSubscribed(5_000), Loading)`。
+  `retry()` 递增触发器，真正重新订阅仓库 Flow（仓库 Flow 在 Failure 后会完成，仅改 UI 状态无法恢复）；`CancellationException` 显式重抛，取消正常传播；意外的非取消异常映射为 `DomainError.Unavailable`。
+- **事件与操作：** 添加/删除统一经 `AtomicBoolean` 防重入 + `isPending` 状态驱动防重复提交；成功/失败通过独立 `SharedFlow<FavoritesEvent>` 发送 `Added` / `Removed(favoriteId)` / `Failed(error)`，仅用于 Snackbar 反馈，不作为列表数据源；列表始终来自观察 Flow，不做乐观移除。
+- **导航与 UI：** `MuseDestination.Favorites`（路由 `favorites`）；首页新增「查看本地收藏」入口。页面沿用 Crystal Frost Glass + Emerald Green 主题、`MuseGlassCard`、间距与字体 Token，包含标题、加载态、空态、列表（标题/艺人/专辑/时长/来源说明，Local 与 Provider 来源明确区分且标注未同步）、删除入口（Pending 时禁用）、错误与重试按钮、返回首页；不提供任何虚构播放行为或平台同步能力。
+
 ## 9. 设计 Token
 
 设计方向为 **Crystal Frost Glass + Emerald Green**，首版 Token 集中在 `core-ui/theme`：
@@ -230,10 +243,12 @@ AppContainer（app/di，应用依赖装配入口，接收 Context 并使用 appl
 - **JVM 单元测试**：
   - `core-domain/src/test/kotlin`：领域模型校验、`DomainResult` 变换、基础用例逻辑、收藏模型/来源身份校验与隔离、收藏用例层（四个 UseCase 委托/错误透传/Flow 响应式）、平台接入状态与能力声明、播放状态观察契约；
   - `core-data/src/test/kotlin`：Domain ↔ Entity Mapper、来源身份列映射与跨 Provider/Local 隔离；
-  - `app/src/test/kotlin`：导航路由定义校验、`AppContainer` 延迟初始化、Repository/UseCase 实例复用与四个 UseCase 委托同一 Fake 仓库（轻量接线测试）。
+  - `app/src/test/kotlin`：导航路由定义校验、`AppContainer` 延迟初始化、Repository/UseCase 实例复用与四个 UseCase 委托同一 Fake 仓库（轻量接线测试）、
+    `FavoritesViewModelTest`（12 项：初始 Loading、列表/空态/错误映射、重试重新订阅恢复、添加/删除事件与失败透传、防重复提交、取消传播、订阅共享与停止超时后重订阅）。
 - **Android Instrumented 测试**：
   - `core-data/src/androidTest/kotlin`：内存 Room 数据库的收藏添加/查询/删除/重复添加幂等/跨 Provider 隔离/Local 唯一性/列表排序/空库/唯一约束/Flow 观察，以及 v1 Schema 创建与验证（`MigrationTestHelper`）；
-  - `app/src/androidTest/kotlin`：首页渲染、导航跳转与返回、Light/Dark 主题渲染；本地收藏应用装配（Application 持有 Container、Container 提供并复用 Repository、复用应用级数据库单例、延迟初始化与收藏读写往返）；
+  - `app/src/androidTest/kotlin`：首页渲染、导航跳转与返回（含收藏页）、Light/Dark 主题渲染；本地收藏应用装配（Application 持有 Container、Container 提供并复用 Repository、复用应用级数据库单例、延迟初始化与收藏读写往返）；
+    `FavoritesScreenTest`（Loading/空态/列表与来源展示/删除交互/Pending 禁用/错误重试/返回，仅编译，需模拟器/真机执行）；
   - 当前 CI 环境无 Android 模拟器：CI 执行 `:core-domain:test`、`:core-data:testDebugUnitTest`、
     `:app:testDebugUnitTest` 并编译 `:core-data:assembleDebugAndroidTest` 与 `:app:assembleDebugAndroidTest`，
     不运行 `connectedDebugAndroidTest`；实际运行需模拟器或真机。
