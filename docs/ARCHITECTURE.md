@@ -2,9 +2,10 @@
 
 ## 1. 目标与边界
 
-本文件描述 APP-FOUNDATION-01 建立的应用基础架构：Compose 主题与设计 Token、Navigation Compose
-导航入口、纯 Kotlin 领域模块、Version Catalog 及模块依赖原则。本阶段**不包含真实音乐业务**
-（不接入音乐平台、不实现搜索业务、播放或账号登录）。
+本文件描述 APP-FOUNDATION-01 建立的应用基础架构，以及 LOCAL-LIBRARY-01 建立的本地收藏持久化能力：
+Compose 主题与设计 Token、Navigation Compose 导航入口、纯 Kotlin 领域模块、Version Catalog、
+Room 本地数据库及模块依赖原则。当前**不包含真实音乐平台业务**（不接入音乐平台、不实现搜索、
+播放、账号登录或云端同步）。
 
 ## 2. 模块依赖图
 
@@ -51,8 +52,11 @@ graph TD
 | `domain.search` | `MusicSearchQuery`、`MusicSearchPage`、`MusicSearchGateway` |
 | `domain.broker` | `MusicBroker`、`SearchMusicUseCase`、`PreparePlaybackUseCase` |
 | `domain.playback` | `PlaybackRequest`、`PlaybackCapability`、`PlaybackStatus`、`PlaybackSnapshot`、`PlaybackController` |
-| `domain.repository` | `MusicRepository`、`ProviderCatalogRepository` |
+| `domain.favorite` | `FavoriteSource`（`Provider` / `Local`）、`FavoriteTrackDraft`、`FavoriteTrack` |
+| `domain.repository` | `MusicRepository`、`ProviderCatalogRepository`、`FavoriteRepository` |
 | `domain.result` | `DomainResult`（Success/Failure）、`DomainError` 及 `map/onSuccess/onFailure` |
+
+`core-domain` 公开接口暴露 `Flow`，因此在 `core-domain/build.gradle.kts` 以 `api(libs.kotlinx.coroutines.core)` 声明生产 API 依赖。
 
 ## 4. Compose 与 Version Catalog 配置
 
@@ -71,7 +75,48 @@ graph TD
   `MuseDestination`（`home`、`reserved`），导航控制器只存在于 `app`，不放入 `core-ui`。
 - 页面：`HomeScreen` 为首版基础首页；`ReservedScreen` 为预留扩展验证页，用于验证导航可运行。
 
-## 6. 设计 Token
+## 6. 本地收藏数据流与 Room 结构
+
+### 数据流
+
+```
+（未来 UI / UseCase）
+        │  FavoriteTrackDraft / favoriteId / FavoriteSource
+        ▼
+FavoriteRepository（core-domain 契约）
+        │  DomainResult<FavoriteTrack / Unit / Boolean / List<FavoriteTrack>> + Flow
+        ▼
+FavoriteRepositoryImpl（core-data）
+        │  Room 事务 + 异常 → DomainError 映射（Cancelation 透传，不记录收藏内容日志）
+        ▼
+FavoriteDao  ──►  MuseDatabase（version = 1，exportSchema = true）
+                        │
+                        ▼
+               SQLite 表 favorite_tracks（仅应用本地数据库）
+```
+
+- **来源身份模型**：`FavoriteSource.Provider(providerId, providerTrackId)` 与
+  `FavoriteSource.Local(localEntryId)` 明确区分，所有身份字段非空；不直接使用 `MusicTrack`
+  作为收藏主实体。`FavoriteSource.Local` 仅表示应用内本地元数据记录，不表示扫描手机文件或导入音频。
+- **Entity / 表**：`FavoriteTrackEntity` → `favorite_tracks`，字段包含 `id`（自增主键）、
+  `sourceType` / `sourceNamespace` / `sourceItemId`（均 NOT NULL）、`title`、`artist`、
+  `album`、`durationMs`、`artworkUri`、`favoritedAtEpochMs`。
+- **来源映射**：Provider → `PROVIDER / providerId.value / providerTrackId`；
+  Local → `LOCAL / "local" / localEntryId`。
+- **唯一约束**：复合唯一索引 `index_favorite_tracks_source_identity(sourceType, sourceNamespace, sourceItemId)`；
+  查询排序索引 `index_favorite_tracks_sort(favoritedAtEpochMs, id)`；列表固定排序
+  `favoritedAtEpochMs DESC, id DESC`。
+- **幂等添加**：`FavoriteDao.insert` 使用 `OnConflictStrategy.IGNORE`，`FavoriteRepositoryImpl`
+  在 Room 事务中插入并在冲突时按来源身份读取既有记录返回，保持原元数据快照与收藏时间不变。
+- **删除 / 查询**：按 `favoriteId` 删除/查询，不存在映射为 `DomainError.NotFound`；
+  数据库异常统一映射为 `DomainError.Unavailable`，不泄漏 Room 异常。
+- **观察**：`observeFavorites()` 基于 Room `Flow` + `catch`，数据库异常转成领域错误，列表移除/新增自动更新。
+- **Schema 与迁移**：Room Gradle Plugin `androidx.room` 2.6.1 配置 `schemaDirectory("$projectDir/schemas")`；
+  v1 Schema 提交在 `core-data/schemas/com.giangnam728828.museone.coredata.local.MuseDatabase/1.json`，
+  并挂载为 `androidTest` assets 供 `MigrationTestHelper` 使用。**未配置**任何破坏性迁移策略，
+  后续版本升级须通过可测试 Migration 完成。
+
+## 7. 设计 Token
 
 设计方向为 **Crystal Frost Glass + Emerald Green**，首版 Token 集中在 `core-ui/theme`：
 
@@ -85,19 +130,23 @@ graph TD
 
 页面通过 `MaterialTheme` 与设计 Token 取色/取尺寸，不散落硬编码颜色；未引入额外大型 UI 第三方库。
 
-## 7. 测试结构
+## 8. 测试结构
 
 - **JVM 单元测试**：
-  - `core-domain/src/test/kotlin`：领域模型校验、`DomainResult` 变换、基础用例逻辑；
+  - `core-domain/src/test/kotlin`：领域模型校验、`DomainResult` 变换、基础用例逻辑、收藏模型/来源身份校验与隔离；
+  - `core-data/src/test/kotlin`：Domain ↔ Entity Mapper、来源身份列映射与跨 Provider/Local 隔离；
   - `app/src/test/kotlin`：导航路由定义校验。
-- **Android Instrumented / Compose UI 测试**：
+- **Android Instrumented 测试**：
+  - `core-data/src/androidTest/kotlin`：内存 Room 数据库的收藏添加/查询/删除/重复添加幂等/跨 Provider 隔离/Local 唯一性/列表排序/空库/唯一约束/Flow 观察，以及 v1 Schema 创建与验证（`MigrationTestHelper`）；
   - `app/src/androidTest/kotlin`：首页渲染、导航跳转与返回、Light/Dark 主题渲染。
-- 当前 CI 环境无 Android 模拟器：CI 仅执行 JVM 单元测试并编译 UI 测试 APK
-  （`assembleDebugAndroidTest`），不运行 `connectedDebugAndroidTest`；实际运行需模拟器或真机。
+- 当前 CI 环境无 Android 模拟器：CI 执行 `:core-domain:test`、`:core-data:testDebugUnitTest`、
+  `:app:testDebugUnitTest` 并编译 `:core-data:assembleDebugAndroidTest` 与 `:app:assembleDebugAndroidTest`，
+  不运行 `connectedDebugAndroidTest`；实际运行需模拟器或真机。
 
-## 8. 已知限制
+## 9. 已知限制
 
-- `core-adapters`、`core-player`、`core-data`、`core-auth` 目前仅调整依赖与基础结构，未实现真实业务。
-- 应用仅声明必要的 launcher Activity，不声明任何功能权限（网络/存储/麦克风/位置等）。
+- `core-adapters`、`core-player`、`core-auth` 目前仅完成依赖与基础结构，未实现真实平台/播放/登录业务；
+- `core-data` 已实现本地收藏 Room 持久化，但无音乐平台接入、无云端同步、无本地音频文件扫描；
+- 应用仅声明必要的 launcher Activity，Manifest 不主动声明任何功能权限（网络/存储/麦克风/位置等）；
 - 构建环境当前由 AGP 8.7.3 默认选择 Build-Tools 34.0.0（CI 预装 35.0.0）；如需强制固定
   Build-Tools 35.0.0，需主管 AI 另行授权调整模块 Gradle 配置。
