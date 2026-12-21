@@ -4,7 +4,8 @@
 
 本文件描述 APP-FOUNDATION-01 建立的应用基础架构、LOCAL-LIBRARY-01 建立的本地收藏持久化能力、
 PROVIDER-STATUS-01 建立的平台接入状态与能力声明契约、PLAYBACK-OBSERVE-01 建立的播放状态响应式观察契约、
-LOCAL-LIBRARY-WIRING-01 建立的本地收藏应用装配，以及 FAVORITES-USECASE-01 建立的本地收藏领域用例层：
+LOCAL-LIBRARY-WIRING-01 建立的本地收藏应用装配、FAVORITES-USECASE-01 建立的本地收藏领域用例层，
+以及 FAVORITES-USECASE-WIRING-01 建立的收藏 UseCase 应用层装配：
 Compose 主题与设计 Token、Navigation Compose 导航入口、纯 Kotlin 领域模块、Version Catalog、Room 本地数据库及模块依赖原则。
 当前**不包含真实音乐平台业务**（不接入音乐平台、不实现搜索、播放、账号登录或云端同步）。
 
@@ -185,18 +186,30 @@ MuseOneApplication（Application，应用级容器持有者）
         ▼
 AppContainer（app/di，应用依赖装配入口，接收 Context 并使用 applicationContext）
         ├── lazy database: MuseDatabase ──► MuseDatabase.getInstance(applicationContext) 单例
-        └── lazy favoriteRepository: FavoriteRepository ──► FavoriteRepositoryImpl(database)
-                                                                    │
-                                                                    ▼
-                                                   core-domain FavoriteRepository 契约
+        ├── lazy favoriteRepository: FavoriteRepository ──► FavoriteRepositoryImpl(database)
+        │                                                           │
+        │                                                           ▼
+        │                                          core-domain FavoriteRepository 契约
+        ├── lazy addFavoriteUseCase: AddFavoriteUseCase ────────────┤
+        ├── lazy removeFavoriteUseCase: RemoveFavoriteUseCase ──────┤ 共用同一 Repository 实例
+        ├── lazy observeFavoritesUseCase: ObserveFavoritesUseCase ──┤
+        └── lazy getFavoriteUseCase: GetFavoriteUseCase ────────────┘
 ```
 
 - **Application 是应用级容器持有者：** `MuseOneApplication` 在 `AndroidManifest.xml` 的 `<application android:name=".MuseOneApplication">` 注册，在 `onCreate()` 创建 `AppContainer` 并通过公开只读属性 `container` 提供访问；`onCreate()` 不执行任何数据库查询或写入，不承担收藏业务。
-- **AppContainer 是应用依赖装配入口：** 接收 `Context` 并统一使用 `applicationContext`；提供延迟初始化的 `database: MuseDatabase` 与 `favoriteRepository: FavoriteRepository`。
+- **AppContainer 是应用依赖装配入口：** 接收 `Context` 并统一使用 `applicationContext`；提供延迟初始化的 `database: MuseDatabase`、`favoriteRepository: FavoriteRepository` 以及四个收藏 UseCase（见下节）。
 - **FavoriteRepository 由 core-data 实现：** 实际实现为 `FavoriteRepositoryImpl`；`FavoriteRepository` 类型来自 `core-domain`，Room 类型只出现在 `app`/`core-data`，不泄漏到 `core-domain`/`core-ui`。
 - **MuseDatabase 使用现有单例机制：** 继续复用 `MuseDatabase.getInstance(context)`，不在每个 Activity/Composable 中单独创建数据库。
 - **延迟初始化与线程安全：** 数据库和 Repository 均通过 `lazy(LazyThreadSafetyMode.SYNCHRONIZED)` 延迟创建；同一 `AppContainer` 生命周期内重复获取返回同一实例；Application 创建时不访问数据库。
-- **后续使用方式：** UI / UseCase 后续通过 `(application as MuseOneApplication).container.favoriteRepository` 获取领域接口使用收藏功能；本阶段未开发收藏 UI，也未在首页调用收藏接口。
+- **后续使用方式：** UI / ViewModel 后续通过 `(application as MuseOneApplication).container` 获取 UseCase 或 `FavoriteRepository` 领域接口使用收藏功能；本阶段未开发收藏 UI，也未在首页调用收藏接口。
+
+### 收藏 UseCase 应用层装配（FAVORITES-USECASE-WIRING-01）
+
+- **AppContainer 是四个 UseCase 的应用级装配入口：** 提供 `addFavoriteUseCase: AddFavoriteUseCase`、`removeFavoriteUseCase: RemoveFavoriteUseCase`、`observeFavoritesUseCase: ObserveFavoritesUseCase`、`getFavoriteUseCase: GetFavoriteUseCase`；UseCase 定义仍位于 `core-domain`，未复制到 `app`。
+- **四个 UseCase 共用同一 FavoriteRepository：** 每个 UseCase 构造时注入 `AppContainer` 的同一 `favoriteRepository` 实例，同一 `AppContainer` 生命周期内重复获取返回同一 UseCase 实例。
+- **Repository 仍由 core-data 实现：** `FavoriteRepositoryImpl` 是 `FavoriteRepository` 的实际实现；UseCase 只依赖 `FavoriteRepository` 领域接口，不直接依赖 Room、DAO 或 Entity。
+- **延迟初始化：** 数据库、Repository 与四个 UseCase 均以 `lazy(LazyThreadSafetyMode.SYNCHRONIZED)` 创建；创建 `AppContainer` 或 `MuseOneApplication` 时不提前初始化任何一项，仅首次访问对应属性时装配；UseCase 首次访问会触发其依赖的 Repository 装配（生产实现中 Repository 构造需要数据库实例），不进行任何数据库查询或写入。
+- **范围说明：** 本任务未新增收藏 UI、ViewModel、DI 框架或任何平台能力；未来 ViewModel 通过应用容器获取 UseCase，不必自行创建 Repository。
 
 ## 9. 设计 Token
 
@@ -217,7 +230,7 @@ AppContainer（app/di，应用依赖装配入口，接收 Context 并使用 appl
 - **JVM 单元测试**：
   - `core-domain/src/test/kotlin`：领域模型校验、`DomainResult` 变换、基础用例逻辑、收藏模型/来源身份校验与隔离、收藏用例层（四个 UseCase 委托/错误透传/Flow 响应式）、平台接入状态与能力声明、播放状态观察契约；
   - `core-data/src/test/kotlin`：Domain ↔ Entity Mapper、来源身份列映射与跨 Provider/Local 隔离；
-  - `app/src/test/kotlin`：导航路由定义校验、`AppContainer` 延迟初始化和 Repository 实例复用（轻量接线测试）。
+  - `app/src/test/kotlin`：导航路由定义校验、`AppContainer` 延迟初始化、Repository/UseCase 实例复用与四个 UseCase 委托同一 Fake 仓库（轻量接线测试）。
 - **Android Instrumented 测试**：
   - `core-data/src/androidTest/kotlin`：内存 Room 数据库的收藏添加/查询/删除/重复添加幂等/跨 Provider 隔离/Local 唯一性/列表排序/空库/唯一约束/Flow 观察，以及 v1 Schema 创建与验证（`MigrationTestHelper`）；
   - `app/src/androidTest/kotlin`：首页渲染、导航跳转与返回、Light/Dark 主题渲染；本地收藏应用装配（Application 持有 Container、Container 提供并复用 Repository、复用应用级数据库单例、延迟初始化与收藏读写往返）；
