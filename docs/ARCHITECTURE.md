@@ -3,8 +3,9 @@
 ## 1. 目标与边界
 
 本文件描述 APP-FOUNDATION-01 建立的应用基础架构、LOCAL-LIBRARY-01 建立的本地收藏持久化能力、
-PROVIDER-STATUS-01 建立的平台接入状态与能力声明契约，以及 PLAYBACK-OBSERVE-01 建立的播放状态响应式观察契约：
-Compose 主题与设计 Token、Navigation Compose 导航入口、纯 Kotlin 领域模块、Version Catalog、Room 本地数据库及模块依赖原则。
+PROVIDER-STATUS-01 建立的平台接入状态与能力声明契约、PLAYBACK-OBSERVE-01 建立的播放状态响应式观察契约，
+以及 LOCAL-LIBRARY-WIRING-01 建立的本地收藏应用装配：Compose 主题与设计 Token、Navigation Compose 导航入口、
+纯 Kotlin 领域模块、Version Catalog、Room 本地数据库及模块依赖原则。
 当前**不包含真实音乐平台业务**（不接入音乐平台、不实现搜索、播放、账号登录或云端同步）。
 
 ## 2. 模块依赖图
@@ -140,7 +141,28 @@ FavoriteDao  ──►  MuseDatabase（version = 1，exportSchema = true）
   并挂载为 `androidTest` assets 供 `MigrationTestHelper` 使用。**未配置**任何破坏性迁移策略，
   后续版本升级须通过可测试 Migration 完成。
 
-## 7. 设计 Token
+## 7. 本地收藏应用装配（LOCAL-LIBRARY-WIRING-01）
+
+```
+MuseOneApplication（Application，应用级容器持有者）
+        │  onCreate(): container = AppContainer(this)
+        ▼
+AppContainer（app/di，应用依赖装配入口，接收 Context 并使用 applicationContext）
+        ├── lazy database: MuseDatabase ──► MuseDatabase.getInstance(applicationContext) 单例
+        └── lazy favoriteRepository: FavoriteRepository ──► FavoriteRepositoryImpl(database)
+                                                                    │
+                                                                    ▼
+                                                   core-domain FavoriteRepository 契约
+```
+
+- **Application 是应用级容器持有者：** `MuseOneApplication` 在 `AndroidManifest.xml` 的 `<application android:name=".MuseOneApplication">` 注册，在 `onCreate()` 创建 `AppContainer` 并通过公开只读属性 `container` 提供访问；`onCreate()` 不执行任何数据库查询或写入，不承担收藏业务。
+- **AppContainer 是应用依赖装配入口：** 接收 `Context` 并统一使用 `applicationContext`；提供延迟初始化的 `database: MuseDatabase` 与 `favoriteRepository: FavoriteRepository`。
+- **FavoriteRepository 由 core-data 实现：** 实际实现为 `FavoriteRepositoryImpl`；`FavoriteRepository` 类型来自 `core-domain`，Room 类型只出现在 `app`/`core-data`，不泄漏到 `core-domain`/`core-ui`。
+- **MuseDatabase 使用现有单例机制：** 继续复用 `MuseDatabase.getInstance(context)`，不在每个 Activity/Composable 中单独创建数据库。
+- **延迟初始化与线程安全：** 数据库和 Repository 均通过 `lazy(LazyThreadSafetyMode.SYNCHRONIZED)` 延迟创建；同一 `AppContainer` 生命周期内重复获取返回同一实例；Application 创建时不访问数据库。
+- **后续使用方式：** UI / UseCase 后续通过 `(application as MuseOneApplication).container.favoriteRepository` 获取领域接口使用收藏功能；本阶段未开发收藏 UI，也未在首页调用收藏接口。
+
+## 8. 设计 Token
 
 设计方向为 **Crystal Frost Glass + Emerald Green**，首版 Token 集中在 `core-ui/theme`：
 
@@ -154,20 +176,20 @@ FavoriteDao  ──►  MuseDatabase（version = 1，exportSchema = true）
 
 页面通过 `MaterialTheme` 与设计 Token 取色/取尺寸，不散落硬编码颜色；未引入额外大型 UI 第三方库。
 
-## 8. 测试结构
+## 9. 测试结构
 
 - **JVM 单元测试**：
-  - `core-domain/src/test/kotlin`：领域模型校验、`DomainResult` 变换、基础用例逻辑、收藏模型/来源身份校验与隔离；
+  - `core-domain/src/test/kotlin`：领域模型校验、`DomainResult` 变换、基础用例逻辑、收藏模型/来源身份校验与隔离、平台接入状态与能力声明、播放状态观察契约；
   - `core-data/src/test/kotlin`：Domain ↔ Entity Mapper、来源身份列映射与跨 Provider/Local 隔离；
-  - `app/src/test/kotlin`：导航路由定义校验。
+  - `app/src/test/kotlin`：导航路由定义校验、`AppContainer` 延迟初始化和 Repository 实例复用（轻量接线测试）。
 - **Android Instrumented 测试**：
   - `core-data/src/androidTest/kotlin`：内存 Room 数据库的收藏添加/查询/删除/重复添加幂等/跨 Provider 隔离/Local 唯一性/列表排序/空库/唯一约束/Flow 观察，以及 v1 Schema 创建与验证（`MigrationTestHelper`）；
-  - `app/src/androidTest/kotlin`：首页渲染、导航跳转与返回、Light/Dark 主题渲染。
-- 当前 CI 环境无 Android 模拟器：CI 执行 `:core-domain:test`、`:core-data:testDebugUnitTest`、
-  `:app:testDebugUnitTest` 并编译 `:core-data:assembleDebugAndroidTest` 与 `:app:assembleDebugAndroidTest`，
-  不运行 `connectedDebugAndroidTest`；实际运行需模拟器或真机。
+  - `app/src/androidTest/kotlin`：首页渲染、导航跳转与返回、Light/Dark 主题渲染；本地收藏应用装配（Application 持有 Container、Container 提供并复用 Repository、复用应用级数据库单例、延迟初始化与收藏读写往返）；
+  - 当前 CI 环境无 Android 模拟器：CI 执行 `:core-domain:test`、`:core-data:testDebugUnitTest`、
+    `:app:testDebugUnitTest` 并编译 `:core-data:assembleDebugAndroidTest` 与 `:app:assembleDebugAndroidTest`，
+    不运行 `connectedDebugAndroidTest`；实际运行需模拟器或真机。
 
-## 9. 已知限制
+## 10. 已知限制
 
 - `core-adapters`、`core-player`、`core-auth` 目前仅完成依赖与基础结构，未实现真实平台/播放/登录业务；
 - `core-data` 已实现本地收藏 Room 持久化，但无音乐平台接入、无云端同步、无本地音频文件扫描；
