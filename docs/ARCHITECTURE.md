@@ -54,7 +54,7 @@ graph TD
 | `domain.provider` | `MusicProvider`、`ProviderDescriptor`、`ProviderCapabilities`、`ProviderAccessStatus` |
 | `domain.search` | `MusicSearchQuery`、`MusicSearchPage`、`MusicSearchGateway` |
 | `domain.broker` | `MusicBroker`、`SearchMusicUseCase`、`PreparePlaybackUseCase` |
-| `domain.playback` | `PlaybackRequest`、`PlaybackCapability`、`PlaybackStatus`、`PlaybackSnapshot`、`PlaybackController` |
+| `domain.playback` | `PlaybackSource`、`PlaybackRequest`、`PlaybackCapability`、`PlaybackStatus`、`PlaybackSnapshot`、`PlaybackController` |
 | `domain.favorite` | `FavoriteSource`（`Provider` / `Local`）、`FavoriteTrackDraft`、`FavoriteTrack`、`AddFavoriteUseCase`、`RemoveFavoriteUseCase`、`ObserveFavoritesUseCase`、`GetFavoriteUseCase` |
 | `domain.repository` | `MusicRepository`、`ProviderCatalogRepository`、`FavoriteRepository` |
 | `domain.result` | `DomainResult`（Success/Failure）、`DomainError` 及 `map/onSuccess/onFailure` |
@@ -84,6 +84,14 @@ graph TD
 - 领域层只定义接口与契约，不负责具体播放实现，也不在接口中绑定 `StateFlow`、`SharedFlow`、Android 生命周期或 Media3。
 - 未来由 `core-player` 负责实现状态发布，`app` 或 UI 层负责订阅与展示；具体实现不得让状态观察依赖 UI 生命周期才能工作，且发布的快照必须满足 `PlaybackSnapshot` 校验规则。
 - 本契约不承诺后台播放、跨进程同步、精确播放进度刷新频率或播放器恢复能力。
+
+### 播放来源契约（PLAYBACK-SOURCE-CONTRACT-01）
+
+- `PlaybackRequest(track, source, startPositionMs, autoPlay)`：用明确的 `source: PlaybackSource` 替代原先强制要求的 `providerId: ProviderId`。
+- `PlaybackSource.Provider(providerId, providerTrackId)`：平台曲目来源，携带真实非空 `ProviderId` 与非空平台曲目标识；不表示平台已获授权或已实现播放。
+- `PlaybackSource.LocalAudio(localAudioId, uri = null)`：本地音频文件来源，不要求 `ProviderId`；`localAudioId` 稳定非空（不以标题/艺人作为身份），`uri` 为可选本地资源引用字符串（本阶段不解析/不访问）。
+- 来源为 sealed 类型，Provider 与 LocalAudio 身份互不混淆；禁止用虚构 ProviderId 表示本地文件或把 `providerId` 改成 nullable；不引入 Android `Uri`、Media3 或 `Context` 到 `core-domain`。
+- 既有 `PlaybackSnapshot`（位置/时长非负约束）、`PlaybackStatus`、`PlaybackCapability`、`PlaybackController` 契约与职责保持不变。
 
 ## 4. Compose 与 Version Catalog 配置
 
@@ -249,7 +257,7 @@ AppContainer（app/di，应用依赖装配入口，接收 Context 并使用 appl
 ## 10. 测试结构
 
 - **JVM 单元测试**：
-  - `core-domain/src/test/kotlin`：领域模型校验、`DomainResult` 变换、基础用例逻辑、收藏模型/来源身份校验与隔离、收藏用例层（四个 UseCase 委托/错误透传/Flow 响应式）、平台接入状态与能力声明、播放状态观察契约；
+  - `core-domain/src/test/kotlin`：领域模型校验、`DomainResult` 变换、基础用例逻辑、收藏模型/来源身份校验与隔离、收藏用例层（四个 UseCase 委托/错误透传/Flow 响应式）、平台接入状态与能力声明、播放状态观察契约、播放来源契约（Provider / LocalAudio 身份与 PlaybackRequest 携带两种来源）；
   - `core-data/src/test/kotlin`：Domain ↔ Entity Mapper、来源身份列映射与跨 Provider/Local 隔离；
   - `app/src/test/kotlin`：导航路由定义校验、`AppContainer` 延迟初始化、Repository/UseCase 实例复用与四个 UseCase 委托同一 Fake 仓库（轻量接线测试）、
     `FavoritesViewModelTest`（12 项：初始 Loading、列表/空态/错误映射、重试重新订阅恢复、添加/删除事件与失败透传、防重复提交、取消传播、订阅共享与停止超时后重订阅）、

@@ -1,13 +1,17 @@
 package com.giangnam728828.museone.domain.playback
 
 import com.giangnam728828.museone.domain.model.MusicTrack
-import com.giangnam728828.museone.domain.model.ProviderId
 import com.giangnam728828.museone.domain.result.DomainResult
 import kotlinx.coroutines.flow.Flow
 
+/**
+ * 播放请求：保留曲目元数据，并通过 [PlaybackSource] 明确表达播放身份
+ * （[PlaybackSource.Provider] 平台曲目或 [PlaybackSource.LocalAudio] 本地音频文件）。
+ * 本地音频请求不要求 ProviderId，也不得用虚构 ProviderId 表达本地来源。
+ */
 data class PlaybackRequest(
     val track: MusicTrack,
-    val providerId: ProviderId,
+    val source: PlaybackSource,
     val startPositionMs: Long = 0L,
     val autoPlay: Boolean = true,
 ) {

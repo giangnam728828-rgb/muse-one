@@ -87,7 +87,10 @@ class PlaybackObserveContractTest {
         )
         val request = PlaybackRequest(
             track = track,
-            providerId = ProviderId("local"),
+            source = PlaybackSource.Provider(
+                providerId = ProviderId("provider-a"),
+                providerTrackId = "track-001",
+            ),
         )
         assertEquals(0L, request.startPositionMs)
         assertTrue(request.autoPlay)
