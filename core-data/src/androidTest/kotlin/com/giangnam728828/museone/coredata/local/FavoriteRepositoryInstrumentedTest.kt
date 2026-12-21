@@ -155,6 +155,28 @@ class FavoriteRepositoryInstrumentedTest {
     }
 
     @Test
+    fun getFavorite_returnsExistingRecordAndNotFoundForMissing() = runBlocking {
+        val saved = repository.addFavorite(providerDraft("provider-a", "track-006")).requireSuccess()
+
+        assertEquals(DomainResult.Success(saved), repository.getFavorite(saved.favoriteId))
+
+        val missing = repository.getFavorite(saved.favoriteId + 999L)
+        assertTrue(missing is DomainResult.Failure)
+        assertTrue((missing as DomainResult.Failure).error is DomainError.NotFound)
+    }
+
+    @Test
+    fun observeFavorites_reflectsAddAndRemove() = runBlocking {
+        assertTrue(repository.observeFavorites().first().requireSuccess().isEmpty())
+
+        val saved = repository.addFavorite(providerDraft("provider-a", "track-007")).requireSuccess()
+        assertEquals(listOf(saved), repository.observeFavorites().first().requireSuccess())
+
+        assertEquals(DomainResult.Success(Unit), repository.removeFavorite(saved.favoriteId))
+        assertTrue(repository.observeFavorites().first().requireSuccess().isEmpty())
+    }
+
+    @Test
     fun databaseUniqueIndex_rejectsDuplicateSourceIdentity() {
         val entity = FavoriteTrackEntity(
             sourceType = FavoriteTrackMapper.SOURCE_TYPE_PROVIDER,
