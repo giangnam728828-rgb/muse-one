@@ -2,10 +2,10 @@
 
 ## 1. 目标与边界
 
-本文件描述 APP-FOUNDATION-01 建立的应用基础架构，以及 LOCAL-LIBRARY-01 建立的本地收藏持久化能力：
-Compose 主题与设计 Token、Navigation Compose 导航入口、纯 Kotlin 领域模块、Version Catalog、
-Room 本地数据库及模块依赖原则。当前**不包含真实音乐平台业务**（不接入音乐平台、不实现搜索、
-播放、账号登录或云端同步）。
+本文件描述 APP-FOUNDATION-01 建立的应用基础架构、LOCAL-LIBRARY-01 建立的本地收藏持久化能力，
+以及 PROVIDER-STATUS-01 建立的平台接入状态与能力声明契约：Compose 主题与设计 Token、
+Navigation Compose 导航入口、纯 Kotlin 领域模块、Version Catalog、Room 本地数据库及模块依赖原则。
+当前**不包含真实音乐平台业务**（不接入音乐平台、不实现搜索、播放、账号登录或云端同步）。
 
 ## 2. 模块依赖图
 
@@ -48,7 +48,7 @@ graph TD
 | 包 | 内容 |
 |---|---|
 | `domain.model` | `MusicTrack`、`MusicArtist`、`MusicAlbum`、`ProviderId` |
-| `domain.provider` | `MusicProvider`、`ProviderDescriptor`、`ProviderCapabilities` |
+| `domain.provider` | `MusicProvider`、`ProviderDescriptor`、`ProviderCapabilities`、`ProviderAccessStatus` |
 | `domain.search` | `MusicSearchQuery`、`MusicSearchPage`、`MusicSearchGateway` |
 | `domain.broker` | `MusicBroker`、`SearchMusicUseCase`、`PreparePlaybackUseCase` |
 | `domain.playback` | `PlaybackRequest`、`PlaybackCapability`、`PlaybackStatus`、`PlaybackSnapshot`、`PlaybackController` |
@@ -57,6 +57,21 @@ graph TD
 | `domain.result` | `DomainResult`（Success/Failure）、`DomainError` 及 `map/onSuccess/onFailure` |
 
 `core-domain` 公开接口暴露 `Flow`，因此在 `core-domain/build.gradle.kts` 以 `api(libs.kotlinx.coroutines.core)` 声明生产 API 依赖。
+
+### 平台接入授权状态与能力声明（PROVIDER-STATUS-01）
+
+- **两层概念严格区分：**
+  - `ProviderAccessStatus` 表示 **MUSE ONE 应用层面** 的平台接入授权状态，取值：
+    `NOT_CONFIGURED`（默认，尚未配置官方接入）、`APPLICATION_PENDING`（申请或审核中）、
+    `AUTHORIZED`（已取得相应官方授权）、`REJECTED`（申请被拒绝）、`SUSPENDED`（授权或服务暂时暂停）、
+    `REVOKED`（授权已撤销）、`EXPIRED`（授权已过期）。
+  - 该状态**不是**用户个人的 QQ 音乐、网易云音乐等平台账号登录状态；本阶段不实现用户 OAuth、登录、Token、Cookie 或凭证存储。
+- **能力声明保守化：**
+  - `ProviderCapabilities` 三项能力（`supportsSearch` / `supportsStreaming` / `supportsOfflineCache`）默认全部为 `false`；
+    `ProviderCapabilities.CONTRACT_ONLY` 明确表示仅有契约、没有任何实际平台能力。
+  - 声明 `MusicProvider` 接口或拥有一个平台名称，不代表具备搜索、播放或离线缓存能力；每项能力必须由**已获准且已经实现**的适配器显式声明。
+  - `ProviderDescriptor.accessStatus` 默认 `NOT_CONFIGURED`；构造时校验：仅当 `accessStatus == AUTHORIZED` 时才允许 `capabilities` 中出现 `true`，否则抛出 `IllegalArgumentException`，防止未授权状态错误宣称真实平台能力。
+- **合规边界：** 未授权平台不得调用任何接口，也不得宣称具备真实平台能力。截至本任务，QQ 音乐、网易云音乐、酷狗音乐、酷我音乐、咪咕音乐五个平台均**未**因本任务获得任何授权，均未接入；即使未来提供官方客户端跳转，也不等同于 API 或 SDK 授权，不能据此声明或调用平台接口。
 
 ## 4. Compose 与 Version Catalog 配置
 
