@@ -2,9 +2,9 @@
 
 ## 1. 目标与边界
 
-本文件描述 APP-FOUNDATION-01 建立的应用基础架构、LOCAL-LIBRARY-01 建立的本地收藏持久化能力，
-以及 PROVIDER-STATUS-01 建立的平台接入状态与能力声明契约：Compose 主题与设计 Token、
-Navigation Compose 导航入口、纯 Kotlin 领域模块、Version Catalog、Room 本地数据库及模块依赖原则。
+本文件描述 APP-FOUNDATION-01 建立的应用基础架构、LOCAL-LIBRARY-01 建立的本地收藏持久化能力、
+PROVIDER-STATUS-01 建立的平台接入状态与能力声明契约，以及 PLAYBACK-OBSERVE-01 建立的播放状态响应式观察契约：
+Compose 主题与设计 Token、Navigation Compose 导航入口、纯 Kotlin 领域模块、Version Catalog、Room 本地数据库及模块依赖原则。
 当前**不包含真实音乐平台业务**（不接入音乐平台、不实现搜索、播放、账号登录或云端同步）。
 
 ## 2. 模块依赖图
@@ -72,6 +72,15 @@ graph TD
   - 声明 `MusicProvider` 接口或拥有一个平台名称，不代表具备搜索、播放或离线缓存能力；每项能力必须由**已获准且已经实现**的适配器显式声明。
   - `ProviderDescriptor.accessStatus` 默认 `NOT_CONFIGURED`；构造时校验：仅当 `accessStatus == AUTHORIZED` 时才允许 `capabilities` 中出现 `true`，否则抛出 `IllegalArgumentException`，防止未授权状态错误宣称真实平台能力。
 - **合规边界：** 未授权平台不得调用任何接口，也不得宣称具备真实平台能力。截至本任务，QQ 音乐、网易云音乐、酷狗音乐、酷我音乐、咪咕音乐五个平台均**未**因本任务获得任何授权，均未接入；即使未来提供官方客户端跳转，也不等同于 API 或 SDK 授权，不能据此声明或调用平台接口。
+
+### 播放状态观察契约（PLAYBACK-OBSERVE-01）
+
+- `PlaybackSnapshot` 是所有播放状态的统一快照模型（状态、当前曲目 ID、位置、时长），并自带非负位置/时长校验。
+- `PlaybackController.snapshot`：读取当前播放状态快照（一次性读取），保留原有属性与类型。
+- `PlaybackController.observeSnapshot(): Flow<PlaybackSnapshot>`：提供响应式状态观察。观察者订阅后应获得当前快照并在后续状态变化时收到新快照；取消 Flow 收集后实现应停止该观察者订阅。
+- 领域层只定义接口与契约，不负责具体播放实现，也不在接口中绑定 `StateFlow`、`SharedFlow`、Android 生命周期或 Media3。
+- 未来由 `core-player` 负责实现状态发布，`app` 或 UI 层负责订阅与展示；具体实现不得让状态观察依赖 UI 生命周期才能工作，且发布的快照必须满足 `PlaybackSnapshot` 校验规则。
+- 本契约不承诺后台播放、跨进程同步、精确播放进度刷新频率或播放器恢复能力。
 
 ## 4. Compose 与 Version Catalog 配置
 
