@@ -80,10 +80,10 @@ jobs:
         run: ./gradlew help --no-daemon --stacktrace
 
       - name: JVM 单元测试
-        run: ./gradlew :core-domain:test :app:testDebugUnitTest --no-daemon --stacktrace --console=plain
+        run: ./gradlew :core-domain:test :core-data:testDebugUnitTest :app:testDebugUnitTest --no-daemon --stacktrace --console=plain
 
-      - name: 编译 Android UI 测试
-        run: ./gradlew :app:assembleDebugAndroidTest --no-daemon --stacktrace --console=plain
+      - name: 编译 Android 仪器测试
+        run: ./gradlew :core-data:assembleDebugAndroidTest :app:assembleDebugAndroidTest --no-daemon --stacktrace --console=plain
 
       - name: 编译 Android Debug APK（./gradlew :app:assembleDebug）
         run: ./gradlew :app:assembleDebug --no-daemon --stacktrace --console=plain

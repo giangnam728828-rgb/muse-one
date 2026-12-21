@@ -37,7 +37,7 @@ check_file build.gradle.kts
 check_file gradle.properties
 
 echo "== 2. 模块规划目录 =="
-for m in app core-ui core-adapters core-player core-data core-auth; do
+for m in app core-domain core-ui core-adapters core-player core-data core-auth; do
   check_dir "$m"
   check_file "$m/README.md"
   check_file "$m/build.gradle.kts"
