@@ -1,6 +1,6 @@
 plugins {
-    id("com.android.library")
-    id("org.jetbrains.kotlin.android")
+    alias(libs.plugins.android.library)
+    alias(libs.plugins.kotlin.android)
 }
 
 android {
@@ -22,5 +22,6 @@ android {
 }
 
 dependencies {
-    implementation("androidx.media3:media3-exoplayer:1.5.1")
+    implementation(project(":core-domain"))
+    implementation(libs.androidx.media3.exoplayer)
 }

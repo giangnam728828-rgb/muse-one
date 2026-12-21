@@ -1,6 +1,6 @@
 plugins {
-    id("com.android.library")
-    id("org.jetbrains.kotlin.android")
+    alias(libs.plugins.android.library)
+    alias(libs.plugins.kotlin.android)
 }
 
 android {
@@ -22,5 +22,6 @@ android {
 }
 
 dependencies {
-    implementation("androidx.security:security-crypto:1.1.0-alpha06")
+    implementation(project(":core-domain"))
+    implementation(libs.androidx.security.crypto)
 }

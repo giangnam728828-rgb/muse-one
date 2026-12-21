@@ -79,6 +79,12 @@ jobs:
       - name: Gradle 配置校验（./gradlew help）
         run: ./gradlew help --no-daemon --stacktrace
 
+      - name: JVM 单元测试
+        run: ./gradlew :core-domain:test :app:testDebugUnitTest --no-daemon --stacktrace --console=plain
+
+      - name: 编译 Android UI 测试
+        run: ./gradlew :app:assembleDebugAndroidTest --no-daemon --stacktrace --console=plain
+
       - name: 编译 Android Debug APK（./gradlew :app:assembleDebug）
         run: ./gradlew :app:assembleDebug --no-daemon --stacktrace --console=plain
 

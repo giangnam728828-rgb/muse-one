@@ -1,7 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!--
-  MUSE ONE 应用壳清单（初始化阶段）。
-  功能权限与 UI 组件待产品方向确定、主管 AI 下发任务书后按需添加，
-  本阶段不声明任何功能权限，不包含任何 UI 实现。
--->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" />
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- 本阶段不声明任何功能权限（不申请网络、存储、麦克风、位置等权限）。 -->
+    <application
+        android:allowBackup="false"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.MuseOne">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+
+</manifest>

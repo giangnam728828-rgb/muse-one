@@ -1,0 +1,15 @@
+package com.giangnam728828.museone.ui.navigation
+
+/**
+ * 导航目的地定义。新增页面时在此登记路由，不将导航控制器放入 core-ui。
+ */
+sealed class MuseDestination(val route: String) {
+    data object Home : MuseDestination(ROUTE_HOME)
+    data object Reserved : MuseDestination(ROUTE_RESERVED)
+
+    companion object {
+        const val ROUTE_HOME = "home"
+        const val ROUTE_RESERVED = "reserved"
+        const val START_ROUTE: String = ROUTE_HOME
+    }
+}

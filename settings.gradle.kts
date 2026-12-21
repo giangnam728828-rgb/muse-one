@@ -17,6 +17,7 @@ dependencyResolutionManagement {
 rootProject.name = "muse-one"
 
 include(":app")
+include(":core-domain")
 include(":core-ui")
 include(":core-adapters")
 include(":core-player")
