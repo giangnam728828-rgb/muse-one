@@ -5,13 +5,14 @@
 - Android 应用入口 `MainActivity`（仅调用 `setContent`，不承载业务逻辑）；
 - `MuseOneApplication`：`Application` 生命周期入口与应用级容器持有者；
 - `AppContainer`（`di/`）：统一应用依赖装配入口，提供 `MuseDatabase`、`FavoriteRepository` 与四个收藏 UseCase（`AddFavoriteUseCase`、`RemoveFavoriteUseCase`、`ObserveFavoritesUseCase`、`GetFavoriteUseCase`）；
+- `ui/favorites/`：本地收藏 Presentation 层（`FavoritesViewModel`、`FavoritesUiState`、`FavoritesEvent`、`FavoritesViewModelFactory`、`FavoritesScreen`）；
 - Compose 根组合 `MuseOneApp`、Navigation Compose 导航 `MuseNavHost`；
 - 首页 `HomeScreen` 与预留扩展页 `ReservedScreen`；
 - 依赖装配：连接 `core-ui`、`core-domain` 与各实现模块。
 
 ## 当前状态
 
-已完成应用启动入口、Compose 主题装配、Navigation Compose 导航框架与基础首页，并将本地收藏 `FavoriteRepositoryImpl`、`MuseDatabase` 以及四个收藏领域 UseCase 接入应用级 `AppContainer`。不包含收藏 UI、ViewModel 或业务页面，不声明任何功能权限（网络/存储/麦克风/位置等）。
+已完成应用启动入口、Compose 主题装配、Navigation Compose 导航框架与基础首页，并将本地收藏 `FavoriteRepositoryImpl`、`MuseDatabase` 以及四个收藏领域 UseCase 接入应用级 `AppContainer`。已实现本地收藏页面（首页「查看本地收藏」入口 → Loading/空态/列表/错误重试/删除/返回首页），仅访问本机 Room 数据库，不包含平台同步、播放功能或 ViewModel 之外的业务模块，不声明任何功能权限（网络/存储/麦克风/位置等）。
 
 ## Application 与 AppContainer 职责
 
@@ -37,7 +38,7 @@ val getFavorite = container.getFavoriteUseCase
 val repository: FavoriteRepository = container.favoriteRepository
 ```
 
-后续 ViewModel 应通过应用容器获取这四个 UseCase，不需要自行创建 Repository；UseCase 只依赖 `FavoriteRepository` 领域接口，不直接访问 Room。当前未在首页调用收藏接口，也未开发收藏页面或 ViewModel。
+页面级 ViewModel 应通过应用容器获取这四个 UseCase，不需要自行创建 Repository；UseCase 只依赖 `FavoriteRepository` 领域接口，不直接访问 Room。`FavoritesViewModel` 即通过 `FavoritesViewModelFactory` 构造注入 `AddFavoriteUseCase`、`RemoveFavoriteUseCase`、`ObserveFavoritesUseCase`，未在 Composable 内创建 UseCase/Repository，也未引入 DI 框架。
 
 ## 目录结构
 
@@ -50,6 +51,11 @@ app/src/main/kotlin/
     ├── ui/MuseOneApp.kt
     ├── ui/navigation/MuseDestinations.kt
     ├── ui/navigation/MuseNavHost.kt
+    ├── ui/favorites/FavoritesViewModel.kt
+    ├── ui/favorites/FavoritesUiState.kt
+    ├── ui/favorites/FavoritesEvent.kt
+    ├── ui/favorites/FavoritesViewModelFactory.kt
+    ├── ui/favorites/FavoritesScreen.kt
     ├── ui/home/HomeScreen.kt
     └── ui/reserved/ReservedScreen.kt
 app/src/main/res/               # 应用名称、窗口主题（Light/Dark）

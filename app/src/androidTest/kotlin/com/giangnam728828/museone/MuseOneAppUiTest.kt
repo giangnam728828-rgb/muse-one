@@ -6,6 +6,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.giangnam728828.museone.ui.favorites.FAVORITES_SCREEN_TEST_TAG
 import com.giangnam728828.museone.ui.home.HOME_SCREEN_TEST_TAG
 import com.giangnam728828.museone.ui.reserved.RESERVED_SCREEN_TEST_TAG
 import org.junit.Rule
@@ -32,6 +33,20 @@ class MuseOneAppUiTest {
 
         composeRule.onNodeWithTag(RESERVED_SCREEN_TEST_TAG).assertExists()
         composeRule.onNodeWithText("功能模块预留").assertIsDisplayed()
+
+        composeRule.onNodeWithText("返回首页").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(HOME_SCREEN_TEST_TAG).assertExists()
+    }
+
+    @Test
+    fun navigation_toFavoritesScreen_andBack_works() {
+        composeRule.onNodeWithText("查看本地收藏").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(FAVORITES_SCREEN_TEST_TAG).assertExists()
+        composeRule.onNodeWithText("本地收藏").assertIsDisplayed()
 
         composeRule.onNodeWithText("返回首页").performClick()
         composeRule.waitForIdle()
