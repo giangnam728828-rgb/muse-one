@@ -2,42 +2,102 @@ name: CI
 
 on:
   pull_request:
+  push:
+    branches:
+      - main
   workflow_dispatch:
+
+# 默认不授予任何权限，由各 Job 按需声明最小权限
+permissions: {}
 
 jobs:
   validate:
     name: 结构校验与密钥扫描
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - name: 检出代码
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: 仓库结构校验
         run: bash scripts/validate_structure.sh
 
       - name: 密钥扫描（gitleaks）
-        uses: gitleaks/gitleaks-action@v2
+        uses: gitleaks/gitleaks-action@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   gradle-check:
     name: Gradle 配置校验
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: 检出代码
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: 安装 JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
 
       - name: 安装 Android SDK (API 35)
-        uses: subosito/setup-android@v3
-        with:
-          api-level: 35
-          build-tools: 35.0.0
+        run: |
+          set -euo pipefail
+          ANDROID_HOME=/opt/android-sdk
+          # 固定 Google 官方 Android Command-line Tools 版本，下载后强制校验 SHA-256。
+          # 校验值来源：Google 官方 Android Studio 下载页对
+          # commandlinetools-linux-11076708_latest.zip 公示的 SHA-256；
+          # 同一归档在 Google 官方仓库清单 repository2-3.xml 中的 SHA-1 为
+          # d313adb7aedccf6cf0cfca51ec180f0059f5f8f8，与本文件下载结果一致。
+          CMDLINE_TOOLS_VERSION="12.0 (11076708)"
+          CMDLINE_TOOLS_URL="https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip"
+          CMDLINE_TOOLS_SHA256="2d2d50857e4eb553af5a6dc3ad507a17adf43d115264b1afc116f95c92e5e258"
+          echo "Android Command-line Tools: ${CMDLINE_TOOLS_VERSION}"
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          curl -sSL --fail --retry 3 --retry-delay 5 --max-time 300 \
+            -o /tmp/cmdtools.zip "$CMDLINE_TOOLS_URL"
+          echo "${CMDLINE_TOOLS_SHA256}  /tmp/cmdtools.zip" | sha256sum -c -
+          unzip -q /tmp/cmdtools.zip -d "$ANDROID_HOME/cmdline-tools"
+          mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          # 接受许可：sdkmanager 读完输入即关闭管道，yes 会 SIGPIPE，
+          # 在子 shell 中关闭 pipefail，仅以 sdkmanager 的退出码为准
+          (set +o pipefail; yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses > /dev/null)
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
+            "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+          # runner 镜像可能预设 ANDROID_SDK_ROOT 指向其他路径；与 ANDROID_HOME 同步，
+          # 避免 AGP 因两个环境变量指向不同 SDK 目录而拒绝构建。
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
 
       - name: Gradle 配置校验（./gradlew help）
         run: ./gradlew help --no-daemon --stacktrace
+
+      - name: 编译 Android Debug APK（./gradlew :app:assembleDebug）
+        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace --console=plain
+
+      - name: 校验 Debug APK 产物
+        run: |
+          set -euo pipefail
+          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -s "$APK_PATH" ]; then
+            echo "ERROR: APK 产物不存在或为空: $APK_PATH" >&2
+            exit 1
+          fi
+          ls -lh "$APK_PATH"
+          sha256sum "$APK_PATH"
+
+      - name: 上传 Debug APK Artifact
+        if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          name: muse-one-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
+          if-no-files-found: error
