@@ -1,10 +1,14 @@
-# core-auth —— 账号授权（规划）
+# core-auth —— 账号授权模块
 
 ## 职责
 
-- 登录流程与授权管理；
-- 令牌安全存储（EncryptedSharedPreferences 等，**密钥不入库**）；
+- 登录流程与授权管理（后续任务）；
+- 令牌安全存储（`security-crypto`，**密钥不入库**）；
 - 会话生命周期与过期处理。
+
+## 依赖原则
+
+依赖 `core-domain` 的结果/错误类型及 `androidx.security:security-crypto`。
 
 ## 合规红线（强制）
 
@@ -13,11 +17,4 @@
 
 ## 当前状态
 
-规划阶段：仅预留目录与构建文件。
-
-## 目录预留
-
-```
-core-auth/src/main/kotlin/       # 授权管理（待任务书下发）
-core-auth/src/test/kotlin/       # 令牌单元测试
-```
+规划阶段：已迁移至 Version Catalog 并依赖 `core-domain`，不含登录实现。
