@@ -3,9 +3,9 @@
 ## 1. 目标与边界
 
 本文件描述 APP-FOUNDATION-01 建立的应用基础架构、LOCAL-LIBRARY-01 建立的本地收藏持久化能力、
-PROVIDER-STATUS-01 建立的平台接入状态与能力声明契约、PLAYBACK-OBSERVE-01 建立的播放状态响应式观察契约，
-以及 LOCAL-LIBRARY-WIRING-01 建立的本地收藏应用装配：Compose 主题与设计 Token、Navigation Compose 导航入口、
-纯 Kotlin 领域模块、Version Catalog、Room 本地数据库及模块依赖原则。
+PROVIDER-STATUS-01 建立的平台接入状态与能力声明契约、PLAYBACK-OBSERVE-01 建立的播放状态响应式观察契约、
+LOCAL-LIBRARY-WIRING-01 建立的本地收藏应用装配，以及 FAVORITES-USECASE-01 建立的本地收藏领域用例层：
+Compose 主题与设计 Token、Navigation Compose 导航入口、纯 Kotlin 领域模块、Version Catalog、Room 本地数据库及模块依赖原则。
 当前**不包含真实音乐平台业务**（不接入音乐平台、不实现搜索、播放、账号登录或云端同步）。
 
 ## 2. 模块依赖图
@@ -53,7 +53,7 @@ graph TD
 | `domain.search` | `MusicSearchQuery`、`MusicSearchPage`、`MusicSearchGateway` |
 | `domain.broker` | `MusicBroker`、`SearchMusicUseCase`、`PreparePlaybackUseCase` |
 | `domain.playback` | `PlaybackRequest`、`PlaybackCapability`、`PlaybackStatus`、`PlaybackSnapshot`、`PlaybackController` |
-| `domain.favorite` | `FavoriteSource`（`Provider` / `Local`）、`FavoriteTrackDraft`、`FavoriteTrack` |
+| `domain.favorite` | `FavoriteSource`（`Provider` / `Local`）、`FavoriteTrackDraft`、`FavoriteTrack`、`AddFavoriteUseCase`、`RemoveFavoriteUseCase`、`ObserveFavoritesUseCase`、`GetFavoriteUseCase` |
 | `domain.repository` | `MusicRepository`、`ProviderCatalogRepository`、`FavoriteRepository` |
 | `domain.result` | `DomainResult`（Success/Failure）、`DomainError` 及 `map/onSuccess/onFailure` |
 
@@ -105,7 +105,10 @@ graph TD
 ### 数据流
 
 ```
-（未来 UI / UseCase）
+（未来 UI / ViewModel）
+        │
+        ▼
+Favorite UseCases（core-domain，FAVORITES-USECASE-01）
         │  FavoriteTrackDraft / favoriteId / FavoriteSource
         ▼
 FavoriteRepository（core-domain 契约）
@@ -141,7 +144,40 @@ FavoriteDao  ──►  MuseDatabase（version = 1，exportSchema = true）
   并挂载为 `androidTest` assets 供 `MigrationTestHelper` 使用。**未配置**任何破坏性迁移策略，
   后续版本升级须通过可测试 Migration 完成。
 
-## 7. 本地收藏应用装配（LOCAL-LIBRARY-WIRING-01）
+## 7. 本地收藏领域用例层（FAVORITES-USECASE-01）
+
+```
+UI / ViewModel（未来）
+        │
+        ▼
+Favorite UseCases（core-domain：Add / Remove / Observe / Get）
+        │   只依赖 FavoriteRepository 接口
+        ▼
+FavoriteRepository（core-domain 领域接口）
+        │
+        ▼
+FavoriteRepositoryImpl（core-data 实现）
+        │
+        ▼
+FavoriteDao
+        │
+        ▼
+MuseDatabase / Room（favorite_tracks）
+```
+
+- **调用关系：** 未来 UI / ViewModel 调用 `AddFavoriteUseCase`、`RemoveFavoriteUseCase`、
+  `ObserveFavoritesUseCase`、`GetFavoriteUseCase`；用例只依赖 `FavoriteRepository` 领域接口，
+  不依赖 `FavoriteRepositoryImpl`、DAO、Entity 或 Room 类型。
+- **UI 不直接依赖 Room：** 页面与 ViewModel 通过领域接口/用例访问收藏数据，Room 仅出现在 `core-data` 与 `app` 装配层。
+- **用例职责：**
+  - `AddFavoriteUseCase`：委托 `addFavorite(draft)`，保持相同来源重复添加时幂等返回既有记录，不覆盖元数据快照与收藏时间；
+  - `RemoveFavoriteUseCase`：按 `favoriteId` 删除，保留 `DomainError.NotFound`；
+  - `ObserveFavoritesUseCase`：直接返回仓库的 `Flow<DomainResult<List<FavoriteTrack>>>`，保留列表排序（`favoritedAtEpochMs DESC, id DESC`）与增删响应式更新，不在用例内转换为一次性结果，不拦截取消与异常；
+  - `GetFavoriteUseCase`：按 `favoriteId` 查询，保留 `NotFound` 等失败结果。
+- **职责边界：** Repository 负责具体数据持久化、事务、并发幂等，以及数据库异常 → `DomainResult` 的既有映射规则；用例不重复校验、不擅自改写错误类型，不直接访问 Room，不使用全局单例或可变业务状态。
+- **范围说明：** 四个 UseCase 不代表本任务已经开发收藏 UI 或 ViewModel；`FavoriteRepository.isFavorite()` 暂时保留原接口，本任务不新增 `IsFavoriteUseCase`。
+
+## 8. 本地收藏应用装配（LOCAL-LIBRARY-WIRING-01）
 
 ```
 MuseOneApplication（Application，应用级容器持有者）
@@ -162,7 +198,7 @@ AppContainer（app/di，应用依赖装配入口，接收 Context 并使用 appl
 - **延迟初始化与线程安全：** 数据库和 Repository 均通过 `lazy(LazyThreadSafetyMode.SYNCHRONIZED)` 延迟创建；同一 `AppContainer` 生命周期内重复获取返回同一实例；Application 创建时不访问数据库。
 - **后续使用方式：** UI / UseCase 后续通过 `(application as MuseOneApplication).container.favoriteRepository` 获取领域接口使用收藏功能；本阶段未开发收藏 UI，也未在首页调用收藏接口。
 
-## 8. 设计 Token
+## 9. 设计 Token
 
 设计方向为 **Crystal Frost Glass + Emerald Green**，首版 Token 集中在 `core-ui/theme`：
 
@@ -176,10 +212,10 @@ AppContainer（app/di，应用依赖装配入口，接收 Context 并使用 appl
 
 页面通过 `MaterialTheme` 与设计 Token 取色/取尺寸，不散落硬编码颜色；未引入额外大型 UI 第三方库。
 
-## 9. 测试结构
+## 10. 测试结构
 
 - **JVM 单元测试**：
-  - `core-domain/src/test/kotlin`：领域模型校验、`DomainResult` 变换、基础用例逻辑、收藏模型/来源身份校验与隔离、平台接入状态与能力声明、播放状态观察契约；
+  - `core-domain/src/test/kotlin`：领域模型校验、`DomainResult` 变换、基础用例逻辑、收藏模型/来源身份校验与隔离、收藏用例层（四个 UseCase 委托/错误透传/Flow 响应式）、平台接入状态与能力声明、播放状态观察契约；
   - `core-data/src/test/kotlin`：Domain ↔ Entity Mapper、来源身份列映射与跨 Provider/Local 隔离；
   - `app/src/test/kotlin`：导航路由定义校验、`AppContainer` 延迟初始化和 Repository 实例复用（轻量接线测试）。
 - **Android Instrumented 测试**：
@@ -189,7 +225,7 @@ AppContainer（app/di，应用依赖装配入口，接收 Context 并使用 appl
     `:app:testDebugUnitTest` 并编译 `:core-data:assembleDebugAndroidTest` 与 `:app:assembleDebugAndroidTest`，
     不运行 `connectedDebugAndroidTest`；实际运行需模拟器或真机。
 
-## 10. 已知限制
+## 11. 已知限制
 
 - `core-adapters`、`core-player`、`core-auth` 目前仅完成依赖与基础结构，未实现真实平台/播放/登录业务；
 - `core-data` 已实现本地收藏 Room 持久化，但无音乐平台接入、无云端同步、无本地音频文件扫描；

@@ -8,7 +8,8 @@
 - 定义搜索请求 / 结果模型（`MusicSearchQuery`、`MusicSearchPage`、`MusicSearchGateway`）；
 - 定义 Music Broker 接口与基础用例结构（`MusicBroker`、`SearchMusicUseCase`、`PreparePlaybackUseCase`）；
 - 定义播放请求、播放能力与播放控制器契约（含 `PlaybackController.observeSnapshot(): Flow<PlaybackSnapshot>` 响应式状态观察）；
-- 定义数据仓库契约（`MusicRepository`、`ProviderCatalogRepository`）；
+- 定义数据仓库契约（`MusicRepository`、`ProviderCatalogRepository`、`FavoriteRepository`）；
+- 定义本地收藏领域模型（`FavoriteSource`、`FavoriteTrackDraft`、`FavoriteTrack`）与业务用例；
 - 定义领域结果类型与错误类型（`DomainResult`、`DomainError`）。
 
 ## 依赖约束
@@ -22,10 +23,11 @@
 ```
 core-domain/src/main/kotlin/com/giangnam728828/museone/domain/
 ├── broker/       # Music Broker 接口与基础用例
+├── favorite/     # 收藏领域模型、Favorite 用例（FavoriteUseCases）与契约
 ├── model/        # 音乐实体模型
 ├── playback/     # 播放请求与能力契约
 ├── provider/     # 平台适配契约、接入授权状态与能力声明
-├── repository/   # 数据仓库契约
+├── repository/   # 数据仓库契约（含 FavoriteRepository）
 ├── result/       # DomainResult / DomainError
 └── search/       # 搜索模型与搜索接口
 core-domain/src/test/kotlin/  # 纯 JVM 单元测试
@@ -49,3 +51,21 @@ core-domain/src/test/kotlin/  # 纯 JVM 单元测试
 - `PlaybackController.snapshot` 用于读取当前快照，`PlaybackController.observeSnapshot(): Flow<PlaybackSnapshot>` 用于通过 Flow 持续观察快照变化（订阅后获得当前状态并接收后续变化，取消收集即停止订阅）；
 - 领域层只定义接口，不绑定 `StateFlow`、`SharedFlow`、Android 生命周期或 Media3，也不承诺后台播放、跨进程同步、精确进度刷新频率或恢复能力；
 - 未来由 `core-player` 实现状态发布，`app`/UI 层订阅展示。
+
+## 本地收藏领域用例层（FAVORITES-USECASE-01）
+
+`com.giangnam728828.museone.domain.favorite` 包提供四个面向应用的收藏业务用例，
+均只依赖 `FavoriteRepository` 领域接口，不依赖 `FavoriteRepositoryImpl`、`FavoriteDao`、Room Entity 或数据库：
+
+| 用例 | 职责 | 返回 |
+|---|---|---|
+| `AddFavoriteUseCase` | 委托 `FavoriteRepository.addFavorite(draft)`，保持相同来源幂等返回既有记录的语义，不修改元数据快照与收藏时间 | `DomainResult<FavoriteTrack>` |
+| `RemoveFavoriteUseCase` | 按 `favoriteId` 删除，保留 `DomainError.NotFound` | `DomainResult<Unit>` |
+| `ObserveFavoritesUseCase` | 直接返回 `FavoriteRepository.observeFavorites()` 的响应式 `Flow`，保留列表排序与增删变化，不在用例内 `first()`/`toList()` | `Flow<DomainResult<List<FavoriteTrack>>>` |
+| `GetFavoriteUseCase` | 按 `favoriteId` 查询单条收藏，保留 `NotFound` 等失败语义 | `DomainResult<FavoriteTrack>` |
+
+- UseCase 只做业务编排与委托，**不直接访问 Room**，不重复字段校验，不吞掉协程取消信号，不改变错误类型；
+- 持久化、事务、并发幂等与存储异常 → `DomainResult` 的映射由 `core-data` 的 `FavoriteRepositoryImpl` 负责；
+- 用例无全局单例或可变状态，可独立实例化与测试（`FavoriteUseCasesTest` 使用 Fake 仓库验证）；
+- 本任务未提供 `IsFavoriteUseCase`，`FavoriteRepository.isFavorite()` 接口保留；
+- 四个用例不代表已经开发收藏 UI 或 ViewModel。
