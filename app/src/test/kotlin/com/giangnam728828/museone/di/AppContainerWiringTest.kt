@@ -42,6 +42,7 @@ class AppContainerWiringTest {
 
         assertFalse(container.isDatabaseInitialized)
         assertFalse(container.isFavoriteRepositoryInitialized)
+        assertFalse(container.isLocalAudioRepositoryInitialized)
         assertFalse(databaseLazy.isInitialized())
         assertFalse(repositoryLazy.isInitialized())
     }
@@ -58,6 +59,7 @@ class AppContainerWiringTest {
         assertFalse(container.isObserveFavoritesUseCaseInitialized)
         assertFalse(container.isGetFavoriteUseCaseInitialized)
         assertFalse(container.isFavoriteRepositoryInitialized)
+        assertFalse(container.isLocalAudioRepositoryInitialized)
         assertFalse(container.isDatabaseInitialized)
     }
 
@@ -75,6 +77,7 @@ class AppContainerWiringTest {
         assertSame(expected, first)
         assertSame(first, second)
         assertTrue(container.isFavoriteRepositoryInitialized)
+        assertFalse(container.isLocalAudioRepositoryInitialized)
         assertFalse(container.isDatabaseInitialized)
     }
 
