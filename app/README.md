@@ -4,31 +4,40 @@
 
 - Android 应用入口 `MainActivity`（仅调用 `setContent`，不承载业务逻辑）；
 - `MuseOneApplication`：`Application` 生命周期入口与应用级容器持有者；
-- `AppContainer`（`di/`）：统一应用依赖装配入口，提供 `MuseDatabase` 与 `FavoriteRepository`；
+- `AppContainer`（`di/`）：统一应用依赖装配入口，提供 `MuseDatabase`、`FavoriteRepository` 与四个收藏 UseCase（`AddFavoriteUseCase`、`RemoveFavoriteUseCase`、`ObserveFavoritesUseCase`、`GetFavoriteUseCase`）；
 - Compose 根组合 `MuseOneApp`、Navigation Compose 导航 `MuseNavHost`；
 - 首页 `HomeScreen` 与预留扩展页 `ReservedScreen`；
 - 依赖装配：连接 `core-ui`、`core-domain` 与各实现模块。
 
 ## 当前状态
 
-已完成应用启动入口、Compose 主题装配、Navigation Compose 导航框架与基础首页，并将本地收藏 `FavoriteRepositoryImpl` 与 `MuseDatabase` 接入应用级 `AppContainer`。不包含收藏 UI、业务逻辑，不声明任何功能权限（网络/存储/麦克风/位置等）。
+已完成应用启动入口、Compose 主题装配、Navigation Compose 导航框架与基础首页，并将本地收藏 `FavoriteRepositoryImpl`、`MuseDatabase` 以及四个收藏领域 UseCase 接入应用级 `AppContainer`。不包含收藏 UI、ViewModel 或业务页面，不声明任何功能权限（网络/存储/麦克风/位置等）。
 
 ## Application 与 AppContainer 职责
 
 - **`MuseOneApplication`**：在 `onCreate()` 中创建 `AppContainer(this)` 并通过只读属性 `container` 暴露；不在启动时查询或写入数据库，不承担收藏业务逻辑。
 - **`AppContainer`**：接收 `Context` 并统一使用 `applicationContext`；通过线程安全的 `lazy` 延迟创建：
   - `database: MuseDatabase` —— 复用 `MuseDatabase.getInstance(context)` 单例；
-  - `favoriteRepository: FavoriteRepository` —— 使用 `core-data` 的 `FavoriteRepositoryImpl(database)`。
-- 同一 `AppContainer` 生命周期内重复获取返回同一实例；Room 类型仅用于 `app`/`core-data`，不泄漏到 `core-domain`/`core-ui`。
+  - `favoriteRepository: FavoriteRepository` —— 使用 `core-data` 的 `FavoriteRepositoryImpl(database)`；
+  - `addFavoriteUseCase: AddFavoriteUseCase`、`removeFavoriteUseCase: RemoveFavoriteUseCase`、`observeFavoritesUseCase: ObserveFavoritesUseCase`、`getFavoriteUseCase: GetFavoriteUseCase` —— 用例定义在 `core-domain`，构造时注入同一个 `favoriteRepository` 实例。
+- 同一 `AppContainer` 生命周期内重复获取返回同一实例；四个 UseCase 共用同一 Repository 实例，不各自创建仓库；Room 类型仅用于 `app`/`core-data`，不泄漏到 `core-domain`/`core-ui`。
 
 ## 访问方式
 
 ```kotlin
-val repository: FavoriteRepository =
-    (application as MuseOneApplication).container.favoriteRepository
+val container = (application as MuseOneApplication).container
+
+// 推荐：通过应用级 UseCase 使用收藏能力
+val addFavorite = container.addFavoriteUseCase
+val removeFavorite = container.removeFavoriteUseCase
+val observeFavorites = container.observeFavoritesUseCase
+val getFavorite = container.getFavoriteUseCase
+
+// 仍可直接获取领域接口
+val repository: FavoriteRepository = container.favoriteRepository
 ```
 
-后续 UI / UseCase 应通过领域接口 `FavoriteRepository` 使用收藏能力；当前未在首页调用收藏接口，也未开发收藏页面。
+后续 ViewModel 应通过应用容器获取这四个 UseCase，不需要自行创建 Repository；UseCase 只依赖 `FavoriteRepository` 领域接口，不直接访问 Room。当前未在首页调用收藏接口，也未开发收藏页面或 ViewModel。
 
 ## 目录结构
 
