@@ -63,7 +63,10 @@ jobs:
           (set +o pipefail; yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses > /dev/null)
           "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
             "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+          # runner 镜像可能预设 ANDROID_SDK_ROOT 指向其他路径；与 ANDROID_HOME 同步，
+          # 避免 AGP 因两个环境变量指向不同 SDK 目录而拒绝构建。
           echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
 
       - name: Gradle 配置校验（./gradlew help）
         run: ./gradlew help --no-daemon --stacktrace
