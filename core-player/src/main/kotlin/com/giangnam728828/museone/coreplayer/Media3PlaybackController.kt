@@ -195,23 +195,14 @@ class Media3PlaybackController internal constructor(
             if (player.mediaItemCount == 0) return@withContext
             val replayFromStart = PlaybackRecoveryPolicy.shouldReplayFromStart(_snapshot.value.status)
             if (replayFromStart) {
-                // ENDED 后直接 play 会残留结束态展示；先回到默认位置再播放。
+                // ENDED 后先回到默认位置并重置“已开始播放”标记，避免提前伪造 PLAYING。
                 player.seekTo(PlaybackRecoveryPolicy.replayPositionMs())
                 hasStartedPlayback = false
             }
-            hasStartedPlayback = true
             player.play()
-            if (replayFromStart) {
-                val duration = player.duration
-                _snapshot.value = PlaybackSnapshot(
-                    status = PlaybackStatus.PLAYING,
-                    currentTrackId = currentTrackId,
-                    positionMs = PlaybackRecoveryPolicy.replayPositionMs(),
-                    durationMs = duration.takeIf { it != C.TIME_UNSET && it >= 0L },
-                )
-            } else {
-                publishFromPlayer()
-            }
+            // 统一使用实际播放器状态映射：BUFFERING→PREPARING、isPlaying→PLAYING，
+            // 尚未真正开始输出时保持 READY/PREPARING；后续 Listener 回调继续更新。
+            publishFromPlayer()
         }
     }
 

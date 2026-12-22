@@ -37,4 +37,35 @@ internal class PlaybackStatusMapperTest {
             PlaybackStatusMapper.map(PlayerStateKind.ERROR, hasStartedPlayback = true, isPlaying = false),
         )
     }
+
+    @Test
+    fun replayMapping_followsActualPlayerStateInsteadOfForcingPlaying() {
+        // ENDED 后发出 play，但播放器仍在缓冲：不得提前伪造 PLAYING。
+        assertEquals(
+            PlaybackStatus.PREPARING,
+            PlaybackStatusMapper.map(
+                kind = PlayerStateKind.BUFFERING,
+                hasStartedPlayback = false,
+                isPlaying = false,
+            ),
+        )
+        // 播放器已真正开始输出：发布 PLAYING。
+        assertEquals(
+            PlaybackStatus.PLAYING,
+            PlaybackStatusMapper.map(
+                kind = PlayerStateKind.READY,
+                hasStartedPlayback = true,
+                isPlaying = true,
+            ),
+        )
+        // READY 但尚未真正输出：保持 READY，不伪造 PLAYING。
+        assertEquals(
+            PlaybackStatus.READY,
+            PlaybackStatusMapper.map(
+                kind = PlayerStateKind.READY,
+                hasStartedPlayback = false,
+                isPlaying = false,
+            ),
+        )
+    }
 }

@@ -19,7 +19,7 @@
 - 进度策略：仅在有 Flow 收集者且状态为 PLAYING 时启动单个 250ms 轮询 Job；最后一个收集者取消后停止轮询，避免无界/重复任务。
 - 音频焦点使用 `AudioAttributes` + `setAudioAttributes(attributes, true)` 的 Media3 标准处理；不另建焦点管理器。
 - 运行时错误进入 ERROR 时保留内部 `localAudioId` 供后续原子释放匹配，但对外快照不暴露当前曲目身份；准备失败会立即清理 MediaItem 与身份；切歌/停止/release 均清理旧资源。错误保留策略由纯 Kotlin `PlaybackErrorRetention` 实现并有 JVM 测试。
-- `play()` 在 `PlaybackStatus.ENDED` 时先 seek 到默认位置（0ms）再播放并发布 PLAYING，避免残留 ENDED 状态；暂停恢复行为不变。
+- `play()` 在 `PlaybackStatus.ENDED` 时先 seek 到默认位置（0ms）再播放，并通过 `publishFromPlayer()` + `PlaybackStatusMapper` 按实际播放器状态发布快照：BUFFERING→PREPARING、isPlaying→PLAYING、READY 未输出→READY；暂停恢复行为不变，不提前伪造 PLAYING。
 - `release()` 幂等，释放后所有播放命令抛出 `IllegalStateException`；`stopAndClear()` 只清空当前媒体项并发布 IDLE，不销毁播放器实例。
 - 当前不支持平台播放；`prepare` 收到 `PlaybackSource.Provider` 时会清理当前本地身份并返回通用失败。
 
