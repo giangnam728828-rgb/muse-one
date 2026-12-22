@@ -49,7 +49,7 @@ muse-one/
 | Gradle Wrapper | 8.11.1 |
 | KSP | 2.0.21-1.0.28 |
 | JDK | 21（字节码目标 17） |
-| Android SDK | compileSdk / targetSdk 35，minSdk 26 |
+| Android SDK | compileSdk 36，targetSdk / minSdk 35 / 26（Media3 1.11.1 要求 compileSdk 36；AGP 8.7.3 保持不变） |
 
 ## 模块结构
 
@@ -59,11 +59,11 @@ muse-one/
 | 领域模块 | `core-domain/` | 音乐模型、Provider/搜索/Broker/播放/仓库契约与领域结果类型 | 纯 Kotlin 契约已建立 |
 | UI 模块 | `core-ui/` | Crystal Frost Glass + Emerald Green 设计 Token、主题、通用组件 | Compose 主题与 Token 已建立 |
 | 平台适配器 | `core-adapters/` | 实现领域层平台适配契约 | 仅依赖 `core-domain`，已实现本地音频 URI 授权与元数据读取适配，无真实平台实现 |
-| 播放器 | `core-player/` | 实现领域层播放契约 | 依赖 `core-domain`，无真实播放实现 |
+| 播放器 | `core-player/` | 基于 Media3 ExoPlayer 的真实本地音频前台播放；不含平台播放/后台服务 |
 | 数据层 | `core-data/` | 实现领域层仓库契约、Room 本地收藏与本地音频资源持久化 | 已实现 `FavoriteRepository`、`LocalAudioRepository`（Room v2 + Schema 导出、v1→v2 迁移与 `contentUri` 查询） |
 | 账号授权 | `core-auth/` | 授权基础设施 | 依赖 `core-domain`，无登录实现 |
 
-> 本阶段没有实现真实音乐搜索、播放或账号登录，也没有接入任何音乐平台接口。
+> 本阶段没有实现真实音乐平台搜索/播放或账号登录，也没有接入任何音乐平台接口；仅支持应用内前台本地音频播放。
 > 当前开发分支基于 PR #1 的最新提交创建；PR #1 尚未合并进入 `main`，基础提交不视为已进入 `main`。
 
 ## 合规红线（强制）

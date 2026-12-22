@@ -1,6 +1,7 @@
 package com.giangnam728828.museone.ui.localaudio
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -205,6 +206,43 @@ class LocalAudioScreenTest {
         composeRule.onNodeWithTag(LOCAL_AUDIO_RETRY_TEST_TAG).performClick()
 
         assertTrue(retried)
+    }
+
+    @Test
+    fun playbackPanel_showsPlayingStateProgressAndControls() {
+        setContent(
+            LocalAudioUiState(
+                library = LocalAudioLibraryState.Loaded(listOf(audioFile)),
+                playback = com.giangnam728828.museone.domain.playback.PlaybackSnapshot(
+                    status = com.giangnam728828.museone.domain.playback.PlaybackStatus.PLAYING,
+                    currentTrackId = "audio-001",
+                    positionMs = 30_000L,
+                    durationMs = 225_000L,
+                ),
+            ),
+        )
+
+        composeRule.onNodeWithTag(LOCAL_AUDIO_PLAYBACK_PANEL_TEST_TAG).assertIsDisplayed()
+        composeRule.onNodeWithTag(LOCAL_AUDIO_PLAYBACK_TRACK_TEST_TAG).assertIsDisplayed()
+        composeRule.onNodeWithTag(LOCAL_AUDIO_PLAYBACK_STATUS_TEST_TAG).assertIsDisplayed()
+        composeRule.onNodeWithTag(LOCAL_AUDIO_PROGRESS_TEST_TAG).assertIsDisplayed()
+        composeRule.onNodeWithTag(LOCAL_AUDIO_PLAY_PAUSE_TEST_TAG).assertIsDisplayed()
+        composeRule.onNodeWithTag(LOCAL_AUDIO_STOP_TEST_TAG).assertIsDisplayed()
+        composeRule.onNodeWithTag(localAudioPlaybackStateTestTag("audio-001")).assertIsDisplayed()
+        composeRule.onNodeWithTag(localAudioPlayTestTag("audio-001")).assertIsEnabled()
+    }
+
+    @Test
+    fun playbackFailure_showsMessageAndRetry() {
+        setContent(
+            LocalAudioUiState(
+                library = LocalAudioLibraryState.Loaded(listOf(audioFile)),
+                playbackFailure = LOCAL_AUDIO_PLAYBACK_FAILURE_MESSAGE,
+            ),
+        )
+
+        composeRule.onNodeWithTag(LOCAL_AUDIO_PLAYBACK_FAILURE_TEST_TAG).assertIsDisplayed()
+        composeRule.onNodeWithTag(LOCAL_AUDIO_PLAYBACK_RETRY_TEST_TAG).assertIsDisplayed()
     }
 
     @Test

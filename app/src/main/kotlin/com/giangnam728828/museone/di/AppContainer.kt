@@ -3,6 +3,7 @@ package com.giangnam728828.museone.di
 import android.content.Context
 import com.giangnam728828.museone.coreadapters.localaudio.AndroidAudioMetadataReader
 import com.giangnam728828.museone.coreadapters.localaudio.AndroidUriPermissionGateway
+import com.giangnam728828.museone.coreplayer.Media3PlaybackController
 import com.giangnam728828.museone.coredata.local.FavoriteRepositoryImpl
 import com.giangnam728828.museone.coredata.local.LocalAudioRepositoryImpl
 import com.giangnam728828.museone.coredata.local.MuseDatabase
@@ -13,25 +14,26 @@ import com.giangnam728828.museone.domain.favorite.RemoveFavoriteUseCase
 import com.giangnam728828.museone.domain.localaudio.AudioMetadataReader
 import com.giangnam728828.museone.domain.localaudio.ImportLocalAudioUseCase
 import com.giangnam728828.museone.domain.localaudio.LocalAudioOperationCoordinator
+import com.giangnam728828.museone.domain.localaudio.PrepareLocalAudioPlaybackUseCase
 import com.giangnam728828.museone.domain.localaudio.RemoveLocalAudioUseCase
 import com.giangnam728828.museone.domain.localaudio.UriPermissionGateway
 import com.giangnam728828.museone.domain.playback.LocalAudioPlaybackResourceReleaser
+import com.giangnam728828.museone.domain.playback.StoppablePlaybackController
 import com.giangnam728828.museone.domain.repository.FavoriteRepository
 import com.giangnam728828.museone.domain.repository.LocalAudioRepository
 
 /**
  * 应用级依赖装配入口。
  *
- * 持有延迟初始化的 [MuseDatabase]（复用 [MuseDatabase.getInstance] 单例）、
- * [FavoriteRepository]（由 core-data 的 [FavoriteRepositoryImpl] 实现）、
- * [LocalAudioRepository]（由 core-data 的 [LocalAudioRepositoryImpl] 实现）、
- * 共享收藏仓库实例的四个收藏用例（[AddFavoriteUseCase]、[RemoveFavoriteUseCase]、
- * [ObserveFavoritesUseCase]、[GetFavoriteUseCase]），以及单例的本地音频导入/移除用例
- * （[ImportLocalAudioUseCase] 与 [RemoveLocalAudioUseCase]）。两个本地音频用例必须注入
- * 同一个 [LocalAudioOperationCoordinator] 实例，以共享同一互斥锁串行化授权与数据库变更；
- * 移除用例同时注入 [LocalAudioPlaybackResourceReleaser]（当前为安全占位实现，后续由播放层替换）。
+ * 持有延迟初始化的 [MuseDatabase]、[FavoriteRepository]、[LocalAudioRepository]、
+ * 四个收藏用例，以及本地音频导入/移除/播放准备用例。
  *
- * 仅 app 层可见 Room / Android 适配器相关类型，不向 core-domain / core-ui 泄漏。
+ * 本地音频导入、移除与播放准备共享同一个 [LocalAudioOperationCoordinator] 实例；
+ * [StoppablePlaybackController] 与 [LocalAudioPlaybackResourceReleaser] 由同一个
+ * [Media3PlaybackController] 实例提供，确保播放控制与资源释放操作同一播放器。
+ * 播放器为应用级单例，不放在 Activity、Composable 或 ViewModel 中。
+ *
+ * 仅 app 层可见 Room / Android / Media3 适配器类型，不向 core-domain / core-ui 泄漏。
  */
 class AppContainer private constructor(
     private val graph: AppGraph,
@@ -46,10 +48,10 @@ class AppContainer private constructor(
         localAudioRepositoryLazy: Lazy<LocalAudioRepository>,
         uriPermissionGatewayLazy: Lazy<UriPermissionGateway>,
         audioMetadataReaderLazy: Lazy<AudioMetadataReader>,
+        playbackControllerLazy: Lazy<StoppablePlaybackController>,
+        localAudioPlaybackResourceReleaserLazy: Lazy<LocalAudioPlaybackResourceReleaser>,
         localAudioOperationCoordinatorLazy: Lazy<LocalAudioOperationCoordinator> =
             lazy(LazyThreadSafetyMode.SYNCHRONIZED) { LocalAudioOperationCoordinator() },
-        localAudioPlaybackResourceReleaserLazy: Lazy<LocalAudioPlaybackResourceReleaser> =
-            lazy(LazyThreadSafetyMode.SYNCHRONIZED) { NoOpLocalAudioPlaybackResourceReleaser },
     ) : this(
         AppGraph(
             databaseLazy = databaseLazy,
@@ -57,8 +59,9 @@ class AppContainer private constructor(
             localAudioRepositoryLazy = localAudioRepositoryLazy,
             uriPermissionGatewayLazy = uriPermissionGatewayLazy,
             audioMetadataReaderLazy = audioMetadataReaderLazy,
-            localAudioOperationCoordinatorLazy = localAudioOperationCoordinatorLazy,
+            playbackControllerLazy = playbackControllerLazy,
             localAudioPlaybackResourceReleaserLazy = localAudioPlaybackResourceReleaserLazy,
+            localAudioOperationCoordinatorLazy = localAudioOperationCoordinatorLazy,
         ),
     )
 
@@ -83,13 +86,21 @@ class AppContainer private constructor(
     val getFavoriteUseCase: GetFavoriteUseCase
         get() = graph.getFavoriteUseCaseLazy.value
 
-    /** 应用级单例导入用例：与移除用例共享同一协调器进行授权/数据库变更串行化。 */
+    /** 应用级单例导入用例：与移除/播放准备共享同一协调器。 */
     val importLocalAudioUseCase: ImportLocalAudioUseCase
         get() = graph.importLocalAudioUseCaseLazy.value
 
-    /** 应用级单例移除用例：与导入用例共享同一协调器进行授权/数据库变更串行化。 */
+    /** 应用级单例移除用例：与导入/播放准备共享同一协调器。 */
     val removeLocalAudioUseCase: RemoveLocalAudioUseCase
         get() = graph.removeLocalAudioUseCaseLazy.value
+
+    /** 应用级单例播放准备用例：实时查询数据库与授权，在共享锁内调用播放器准备。 */
+    val prepareLocalAudioPlaybackUseCase: PrepareLocalAudioPlaybackUseCase
+        get() = graph.prepareLocalAudioPlaybackUseCaseLazy.value
+
+    /** 应用级播放器控制器，页面/ViewModel 不拥有其实例。 */
+    val playbackController: StoppablePlaybackController
+        get() = graph.playbackControllerLazy.value
 
     internal val localAudioOperationCoordinator: LocalAudioOperationCoordinator
         get() = graph.localAudioOperationCoordinatorLazy.value
@@ -124,6 +135,12 @@ class AppContainer private constructor(
     internal val isRemoveLocalAudioUseCaseInitialized: Boolean
         get() = graph.removeLocalAudioUseCaseLazy.isInitialized()
 
+    internal val isPrepareLocalAudioPlaybackUseCaseInitialized: Boolean
+        get() = graph.prepareLocalAudioPlaybackUseCaseLazy.isInitialized()
+
+    internal val isPlaybackControllerInitialized: Boolean
+        get() = graph.playbackControllerLazy.isInitialized()
+
     internal val isLocalAudioOperationCoordinatorInitialized: Boolean
         get() = graph.localAudioOperationCoordinatorLazy.isInitialized()
 
@@ -136,8 +153,9 @@ class AppContainer private constructor(
         val localAudioRepositoryLazy: Lazy<LocalAudioRepository>,
         val uriPermissionGatewayLazy: Lazy<UriPermissionGateway>,
         val audioMetadataReaderLazy: Lazy<AudioMetadataReader>,
-        val localAudioOperationCoordinatorLazy: Lazy<LocalAudioOperationCoordinator>,
+        val playbackControllerLazy: Lazy<StoppablePlaybackController>,
         val localAudioPlaybackResourceReleaserLazy: Lazy<LocalAudioPlaybackResourceReleaser>,
+        val localAudioOperationCoordinatorLazy: Lazy<LocalAudioOperationCoordinator>,
     ) {
         val addFavoriteUseCaseLazy: Lazy<AddFavoriteUseCase> =
             lazy(LazyThreadSafetyMode.SYNCHRONIZED) { AddFavoriteUseCase(favoriteRepositoryLazy.value) }
@@ -170,6 +188,17 @@ class AppContainer private constructor(
                     coordinator = localAudioOperationCoordinatorLazy.value,
                 )
             }
+
+        val prepareLocalAudioPlaybackUseCaseLazy: Lazy<PrepareLocalAudioPlaybackUseCase> =
+            lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+                PrepareLocalAudioPlaybackUseCase(
+                    localAudioRepository = localAudioRepositoryLazy.value,
+                    uriPermissionGateway = uriPermissionGatewayLazy.value,
+                    playbackController = playbackControllerLazy.value,
+                    playbackResourceReleaser = localAudioPlaybackResourceReleaserLazy.value,
+                    coordinator = localAudioOperationCoordinatorLazy.value,
+                )
+            }
     }
 
     private companion object {
@@ -192,17 +221,22 @@ class AppContainer private constructor(
             val localAudioOperationCoordinatorLazy = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
                 LocalAudioOperationCoordinator()
             }
-            val localAudioPlaybackResourceReleaserLazy = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-                NoOpLocalAudioPlaybackResourceReleaser
-            }
+            // 唯一播放器实例：PlaybackController 与 Releaser 共享同一个对象。
+            val playbackControllerLazy: Lazy<Media3PlaybackController> =
+                lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+                    Media3PlaybackController(applicationContext)
+                }
+            val stoppableControllerLazy: Lazy<StoppablePlaybackController> = playbackControllerLazy
+            val playbackReleaserLazy: Lazy<LocalAudioPlaybackResourceReleaser> = playbackControllerLazy
             return AppGraph(
                 databaseLazy = databaseLazy,
                 favoriteRepositoryLazy = favoriteRepositoryLazy,
                 localAudioRepositoryLazy = localAudioRepositoryLazy,
                 uriPermissionGatewayLazy = uriPermissionGatewayLazy,
                 audioMetadataReaderLazy = audioMetadataReaderLazy,
+                playbackControllerLazy = stoppableControllerLazy,
+                localAudioPlaybackResourceReleaserLazy = playbackReleaserLazy,
                 localAudioOperationCoordinatorLazy = localAudioOperationCoordinatorLazy,
-                localAudioPlaybackResourceReleaserLazy = localAudioPlaybackResourceReleaserLazy,
             )
         }
     }

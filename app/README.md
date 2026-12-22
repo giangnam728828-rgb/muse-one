@@ -13,7 +13,7 @@
 
 ## 当前状态
 
-已完成应用启动入口、Compose 主题装配、Navigation Compose 导航框架与基础首页，并将本地收藏 `FavoriteRepositoryImpl`、`MuseDatabase` 以及四个收藏领域 UseCase 接入应用级 `AppContainer`。已实现本地收藏页面（首页「查看本地收藏」入口 → Loading/空态/列表/错误重试/删除/返回首页）、手动录入本地曲目页面（收藏页「手动录入」入口）与本地音频库页面（首页「本地音频库」入口 → 通过系统文件选择器 `ACTION_OPEN_DOCUMENT` 单选导入单个音频、查看列表、确认后移除资源登记并释放读取授权）。仅访问本机 Room 数据库与用户主动选择的 SAF URI，不包含平台同步、平台搜索、播放、文件复制/扫描或网络功能，不声明任何功能权限。
+已完成应用启动入口、Compose 主题装配、Navigation Compose 导航框架与基础首页，并将本地收藏 `FavoriteRepositoryImpl`、`MuseDatabase` 以及四个收藏领域 UseCase 接入应用级 `AppContainer`。已实现本地收藏页面、手动录入本地曲目页面与本地音频库页面（首页「本地音频库」入口 → SAF 单选导入、查看列表、确认后移除资源登记、应用内前台播放/暂停/进度/停止）。播放由应用级单例 `Media3PlaybackController` 提供，URI 实时从数据库取得并检查持久读取授权，不自动重新申请 SAF。仅访问本机 Room 数据库与用户主动选择的 SAF URI，不包含平台同步、平台搜索、后台播放、文件复制/扫描或网络功能，不声明任何功能权限。
 
 ## Application 与 AppContainer 职责
 
@@ -23,7 +23,8 @@
   - `favoriteRepository: FavoriteRepository` —— 使用 `core-data` 的 `FavoriteRepositoryImpl(database)`；
   - `localAudioRepository: LocalAudioRepository` —— `core-data` 的 `LocalAudioRepositoryImpl(database)`；
   - `addFavoriteUseCase`、`removeFavoriteUseCase`、`observeFavoritesUseCase`、`getFavoriteUseCase` —— 构造时注入同一个 `favoriteRepository` 实例；
-  - `importLocalAudioUseCase: ImportLocalAudioUseCase` 与 `removeLocalAudioUseCase: RemoveLocalAudioUseCase` —— 应用级单例，构造时共享注入同一个 `LocalAudioOperationCoordinator` 实例，使导入、移除（含移除前的播放资源释放）与后续播放准备的授权检查/获取/释放、播放资源身份与数据库变更在共享互斥锁内串行执行；同时注入 `localAudioRepository`、`AndroidUriPermissionGateway(applicationContext)`、`AndroidAudioMetadataReader(applicationContext)`（core-adapters）以及 `LocalAudioPlaybackResourceReleaser`（当前为 `NoOpLocalAudioPlaybackResourceReleaser` 安全占位，待后续播放层替换）。
+  - `importLocalAudioUseCase: ImportLocalAudioUseCase`、`removeLocalAudioUseCase: RemoveLocalAudioUseCase`、`prepareLocalAudioPlaybackUseCase: PrepareLocalAudioPlaybackUseCase` —— 应用级单例，构造时共享注入同一个 `LocalAudioOperationCoordinator` 实例，使导入、移除（含移除前的播放资源释放）与播放准备的授权检查/获取/释放、播放资源身份与数据库变更在共享互斥锁内串行执行；同时注入 `localAudioRepository`、`AndroidUriPermissionGateway(applicationContext)`、`AndroidAudioMetadataReader(applicationContext)`（core-adapters）；
+  - `playbackController: StoppablePlaybackController` —— 应用级唯一 `Media3PlaybackController` 实例，同时作为 `LocalAudioPlaybackResourceReleaser` 注入移除用例和准备用例；`PlaybackController` 与释放实现操作同一播放器，不放在 Activity/Composable/ViewModel 中。
 - 同一 `AppContainer` 生命周期内重复获取返回同一实例；Room/适配器类型仅用于 `app`/`core-data`/`core-adapters`，不泄漏到 `core-domain`/`core-ui`。
 
 ## 访问方式

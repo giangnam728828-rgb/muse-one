@@ -10,7 +10,9 @@ import kotlinx.coroutines.CancellationException
  * 该契约供本地音频移除流程在 [com.giangnam728828.museone.domain.localaudio.LocalAudioOperationCoordinator]
  * 的移除关键区内调用，由后续播放层继承实现底层原语（例如 Media3 播放主体）。
  *
- * [releaseCurrentLocalAudio] 为模板方法，在领域层统一保证以下语义：
+ * [releaseCurrentLocalAudio] 为模板方法，统一调用 [stopAndClearCurrentLocalAudioIfMatches]：
+ * 真实播放器必须覆盖该原子入口，在自己的统一播放命令串行化机制内完成身份检查与停止清理；
+ * 默认实现复用两个受保护原语以保持向后兼容。模板方法保证以下语义：
  * - 仅当当前播放器持有/正在准备/播放的资源是 `PlaybackSource.LocalAudio` 且其 `localAudioId`
  *   与入参匹配时，才调用 [stopAndClearCurrentLocalAudio] 停止播放、清除 MediaItem 并发布
  *   不再指向该曲目的 IDLE 快照（`status = PlaybackStatus.IDLE`、`currentTrackId = null`）；
@@ -32,23 +34,28 @@ abstract class LocalAudioPlaybackResourceReleaser {
         if (localAudioId.isBlank()) {
             return DomainResult.Failure(DomainError.InvalidInput("localAudioId must not be blank"))
         }
-        val currentId = try {
-            currentLocalAudioId()
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (_: Throwable) {
-            return DomainResult.Failure(UNAVAILABLE_ERROR)
-        }
-        if (currentId != localAudioId) {
-            return DomainResult.Success(Unit)
-        }
         return try {
-            stopAndClearCurrentLocalAudio()
+            stopAndClearCurrentLocalAudioIfMatches(localAudioId)
             DomainResult.Success(Unit)
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (_: Throwable) {
             DomainResult.Failure(UNAVAILABLE_ERROR)
+        }
+    }
+
+    /**
+     * 原子化入口：在不可被其他播放准备/切换/释放操作插入的临界区内完成
+     * “检查当前本地音频身份 → 匹配则停止播放、清除 MediaItem、清理身份并发布 IDLE”；
+     * 不匹配时安全幂等返回，不影响其他曲目。
+     *
+     * 默认实现复用 [currentLocalAudioId] 与 [stopAndClearCurrentLocalAudio] 以保持向后兼容；
+     * 真实播放器必须覆盖此方法，并在自己的统一播放命令串行化机制内完成完整操作。
+     * 本方法不得再次申请本地音频资源协调器锁，避免死锁。
+     */
+    protected open suspend fun stopAndClearCurrentLocalAudioIfMatches(localAudioId: String) {
+        if (currentLocalAudioId() == localAudioId) {
+            stopAndClearCurrentLocalAudio()
         }
     }
 

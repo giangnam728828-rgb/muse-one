@@ -7,7 +7,7 @@ plugins {
 
 android {
     namespace = "com.giangnam728828.museone.coredata"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         minSdk = 26

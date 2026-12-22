@@ -9,6 +9,11 @@ import com.giangnam728828.museone.domain.localaudio.LocalAudioFile
 import com.giangnam728828.museone.domain.localaudio.LocalAudioMetadata
 import com.giangnam728828.museone.domain.localaudio.LocalAudioOperationCoordinator
 import com.giangnam728828.museone.domain.localaudio.UriPermissionGateway
+import com.giangnam728828.museone.domain.playback.LocalAudioPlaybackResourceReleaser
+import com.giangnam728828.museone.domain.playback.PlaybackCapability
+import com.giangnam728828.museone.domain.playback.PlaybackRequest
+import com.giangnam728828.museone.domain.playback.PlaybackSnapshot
+import com.giangnam728828.museone.domain.playback.StoppablePlaybackController
 import com.giangnam728828.museone.domain.repository.FavoriteRepository
 import com.giangnam728828.museone.domain.repository.LocalAudioRepository
 import com.giangnam728828.museone.domain.result.DomainError
@@ -212,6 +217,8 @@ class AppContainerWiringTest {
 
         assertFalse(container.isImportLocalAudioUseCaseInitialized)
         assertFalse(container.isRemoveLocalAudioUseCaseInitialized)
+        assertFalse(container.isPrepareLocalAudioPlaybackUseCaseInitialized)
+        assertFalse(container.isPlaybackControllerInitialized)
         assertFalse(container.isLocalAudioOperationCoordinatorInitialized)
         assertFalse(container.isLocalAudioPlaybackResourceReleaserInitialized)
         assertFalse(container.isLocalAudioRepositoryInitialized)
@@ -231,6 +238,14 @@ class AppContainerWiringTest {
         assertSame(coordinator, container.localAudioOperationCoordinator)
         assertSame(container.localAudioPlaybackResourceReleaser, container.localAudioPlaybackResourceReleaser)
         assertSame(removeUseCase, container.removeLocalAudioUseCase)
+        assertFalse(container.isPrepareLocalAudioPlaybackUseCaseInitialized)
+        assertFalse(container.isPlaybackControllerInitialized)
+
+        val prepareUseCase = container.prepareLocalAudioPlaybackUseCase
+        assertTrue(container.isPrepareLocalAudioPlaybackUseCaseInitialized)
+        assertTrue(container.isPlaybackControllerInitialized)
+        assertSame(prepareUseCase, container.prepareLocalAudioPlaybackUseCase)
+        assertSame(container.playbackController, container.playbackController)
         assertSame(localAudioRepositoryLazy.value, container.localAudioRepository)
         assertEquals(1, localAudioRepositoryCreations)
         assertFalse(container.isDatabaseInitialized)
@@ -248,9 +263,35 @@ class AppContainerWiringTest {
             localAudioRepositoryLazy = localAudioRepositoryLazy,
             uriPermissionGatewayLazy = lazy { NoopUriPermissionGateway },
             audioMetadataReaderLazy = lazy { NoopAudioMetadataReader },
+            playbackControllerLazy = lazy { FakePlaybackController },
+            localAudioPlaybackResourceReleaserLazy = lazy { FakePlaybackController },
             localAudioOperationCoordinatorLazy =
                 lazy(LazyThreadSafetyMode.SYNCHRONIZED) { LocalAudioOperationCoordinator() },
         )
+    }
+
+    private object FakePlaybackController : LocalAudioPlaybackResourceReleaser(), StoppablePlaybackController {
+        override val capability: PlaybackCapability = PlaybackCapability()
+        override val snapshot: PlaybackSnapshot = PlaybackSnapshot()
+
+        override fun observeSnapshot(): Flow<PlaybackSnapshot> = flowOf(snapshot)
+
+        override suspend fun prepare(request: PlaybackRequest): DomainResult<Unit> =
+            DomainResult.Success(Unit)
+
+        override suspend fun play() = Unit
+
+        override suspend fun pause() = Unit
+
+        override suspend fun seekTo(positionMs: Long) = Unit
+
+        override suspend fun stopAndClear() = Unit
+
+        override suspend fun release() = Unit
+
+        override suspend fun currentLocalAudioId(): String? = null
+
+        override suspend fun stopAndClearCurrentLocalAudio() = Unit
     }
 
     private object NoopUriPermissionGateway : UriPermissionGateway {

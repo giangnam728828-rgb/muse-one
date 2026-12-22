@@ -100,8 +100,20 @@ graph TD
 - **播放资源释放契约：** `LocalAudioPlaybackResourceReleaser.releaseCurrentLocalAudio(localAudioId): DomainResult<Unit>` 为纯 Kotlin 契约，由后续播放层实现；仅当当前播放器持有/正在准备/播放的资源为匹配的 `PlaybackSource.LocalAudio.localAudioId` 时停止播放、清除 MediaItem 并发布 `PlaybackSnapshot(status = IDLE, currentTrackId = null)`；空闲或当前为其他本地音频/平台曲目时幂等成功且不影响其他曲目。不引入 Media3、ExoPlayer 或播放 UI。
 - **共享协调边界：** `LocalAudioOperationCoordinator` 以单一 `Mutex` 提供 `runImportExclusive`、`runRemovalExclusive`、`runPlaybackPreparationExclusive` 与 `runExclusive`；所有入口最终获取同一把锁，且由 `AppContainer` 以应用级单例注入。不得为播放准备、移除或播放资源释放分别建锁；锁只覆盖短关键区，不覆盖整个播放期间。
 - **移除顺序：** `RemoveLocalAudioUseCase` 在 `runRemovalExclusive` 内依次：按 `audioId` 查询记录 → 调用播放资源释放契约（失败则停止并保留记录/授权）→ 检查并释放持久读取授权 → 删除数据库记录；数据库删除失败仍保持既有“不伪造成功、可重试”语义。
-- **后续播放准备接入：** 未来 `PrepareLocalAudioPlaybackUseCase` 必须在 `runPlaybackPreparationExclusive` 内按 `localAudioId` 查询记录、检查授权、取得有效 `contentUri` 并调用 `PlaybackController.prepare(PlaybackRequest(source = PlaybackSource.LocalAudio(...)))`，完成后立即释放锁；准备失败不得遗留错误当前曲目身份，不得新增 `LocalPlaybackRequest` 或强制 `ProviderId`。
-- **当前装配：** 尚无真实播放器，`AppContainer` 为移除用例注入无副作用的 `NoOpLocalAudioPlaybackResourceReleaser` 占位实现；后续由 `core-player` 的真实实现替换，仍共享同一协调器边界。
+- **播放准备用例（LOCAL-AUDIO-PLAYBACK-01）：** `PrepareLocalAudioPlaybackUseCase` 已在 `runPlaybackPreparationExclusive` 内按 `localAudioId` 实时查询数据库、检查持久读取授权、使用最新 `contentUri` 构造现有 `PlaybackRequest(source = PlaybackSource.LocalAudio(...))` 并调用 `PlaybackController.prepare`；`Success(false)` 返回 Unavailable，`Failure` 返回安全错误，禁止播放阶段自动重新申请 SAF；失败清理临时身份，不伪造 READY/PLAYING。
+- **Media3 本地播放主体（LOCAL-AUDIO-PLAYBACK-01）：** `core-player` 的 `Media3PlaybackController` 是应用级唯一播放器实例，同时实现 `StoppablePlaybackController` 与 `LocalAudioPlaybackResourceReleaser`，使用 ExoPlayer 1.11.1（stable）与标准 `AudioAttributes`，不创建 MediaSession/通知/前台服务。所有播放器命令由内部 `Mutex` 串行化，`stopAndClearCurrentLocalAudioIfMatches` 在同一临界区内完成身份检查、停止、清除 MediaItem、身份清理与 IDLE 发布；进度通过仅有一个活跃 Job 的 250ms 轮询发布，按 Flow 收集者计数启停；释放幂等且释放后所有播放命令被拒绝。
+- **当前装配：** `AppContainer` 把同一个 `Media3PlaybackController` 实例同时作为播放控制器与释放实现注入，并装配 `PrepareLocalAudioPlaybackUseCase`；不再使用 NoOp 占位。播放器不放在 Activity/Composable/ViewModel 中。
+- **版本/SDK：** Media3 统一升级至 1.11.1（官方 stable，2026-09-10）；该版本依赖元数据要求 compileSdk 36，故所有 Android 模块 compileSdk 36，AGP 8.7.3、Kotlin 2.0.21、targetSdk 35 与无关依赖保持不变，CI 同步安装 `platforms;android-36`。
+
+| Media3 状态 | 领域 `PlaybackStatus` |
+|---|---|
+| 尚无媒体或清空（`STATE_IDLE` / clear） | `IDLE` |
+| 正在准备（`STATE_BUFFERING`） | `PREPARING` |
+| `STATE_READY` 且未播放、尚未开始过 | `READY` |
+| `STATE_READY` 且未播放、曾开始过 | `PAUSED` |
+| `STATE_READY` 且 `isPlaying` | `PLAYING` |
+| `STATE_ENDED` | `ENDED` |
+| `onPlayerError` / `STATE_ERROR` | `ERROR` |
 
 ## 4. Compose 与 Version Catalog 配置
 
@@ -185,7 +197,8 @@ LocalAudioViewModel（导入/移除状态 + observeAudioFiles Flow）
         │        ├── UriPermissionGateway（core-adapters：AndroidUriPermissionGateway）
         │        └── AudioMetadataReader（core-adapters：AndroidAudioMetadataReader）
         └── RemoveLocalAudioUseCase ──┤  共享同一个 LocalAudioOperationCoordinator（单一 Mutex）
-                 ├── LocalAudioPlaybackResourceReleaser（释放匹配的当前播放资源；暂无播放器时为安全占位）
+                 ├── LocalAudioPlaybackResourceReleaser（与控制器同一实例：原子释放匹配 localAudioId）
+                 ├── PrepareLocalAudioPlaybackUseCase（runPlaybackPreparationExclusive）
                  ├── LocalAudioRepository.getAudioFile / removeAudioFile（core-data）
                  └── UriPermissionGateway（释放读取授权）
 ```
@@ -197,7 +210,7 @@ LocalAudioViewModel（导入/移除状态 + observeAudioFiles Flow）
 - **回滚：** 取得持久授权后元数据读取/数据库注册失败（或协程取消）时尽力释放本次授权；取消场景在 `NonCancellable` 中清理后重新抛出 `CancellationException`；清理失败不覆盖原始失败/取消，不记录 URI 或异常内容。
 - **元数据：** `AndroidAudioMetadataReader` 通过 `ContentResolver.getType`、`OpenableColumns.DISPLAY_NAME` 与 `MediaMetadataRetriever` 读取 `displayName`、`mimeType`、`durationMs`、`titleFallback`；显示名缺失使用「未命名音频」，嵌入标题缺失使用显示名，时长缺失/非法为 null，MIME 无法识别为 null，明确非音频 MIME 拒绝导入；嵌入式标签读取失败容忍为 null；`MediaMetadataRetriever` 在所有路径释放；资源不可访问返回通用失败（不泄露 URI/名称/异常）。不持久化 artist/album/artwork。
 - **移除：** `RemoveLocalAudioUseCase` 在共享协调器内按 audioId 读取记录 → 调用 `LocalAudioPlaybackResourceReleaser.releaseCurrentLocalAudio(audioId)`（匹配当前播放资源则停止/清除/发布 IDLE；否则幂等；失败则保留记录与授权）→ 检查授权状态（失败则保留记录并返回通用失败）→ 若持有授权则先释放（失败则保留记录并返回通用失败）→ 确认已不存在按幂等成功 → 调用 `removeAudioFile`；数据库删除失败时保留可重试状态（授权已释放，重试跳过释放直接删除）。仅移除资源登记并释放 MUSE ONE 的授权，不删除设备上的音频文件；关联收藏保留，`favorite_tracks.audioId` 由外键 `ON DELETE SET NULL` 置空。
-- **UI 与装配：** 首页「本地音频库」入口 → `local_audio_library` 路由；`LocalAudioViewModel` 只依赖 `ImportLocalAudioUseCase`、`RemoveLocalAudioUseCase` 与 `LocalAudioRepository`，经 `LocalAudioViewModelFactory` 从 `AppContainer` 单例用例构造。页面包含「导入本地音频」按钮、「返回首页」、导入中/成功/失败提示、Loading/空态/列表/错误重试、标题兜底名/显示名/时长展示、移除确认对话框（取消不删除、确认调用移除）及移除状态提示；导入进行时禁用移除操作（含确认按钮），移除进行时禁用导入按钮，不提供播放或平台功能，不新增 Manifest 权限。
+- **UI 与装配：** 首页「本地音频库」入口 → `local_audio_library` 路由；`LocalAudioViewModel` 注入导入/移除/播放准备用例、`StoppablePlaybackController` 与 `LocalAudioRepository`，`uiState` 直接收集播放器 `observeSnapshot()`。页面包含导入、列表、每条曲目播放入口、当前曲目状态、播放/暂停、进度条、已播放/总时长、停止、加载/错误重试与移除；错误来自领域/播放器失败而非 UI 推断，不新增 Manifest 权限，不提供平台播放/后台播放。
 
 ## 7. 本地收藏领域用例层（FAVORITES-USECASE-01）
 
@@ -302,7 +315,7 @@ AppContainer（app/di，应用依赖装配入口，接收 Context 并使用 appl
 ## 10. 测试结构
 
 - **JVM 单元测试**：
-  - `core-domain/src/test/kotlin`：领域模型校验、`DomainResult` 变换、基础用例逻辑、收藏模型/来源身份校验与隔离、收藏用例层（四个 UseCase 委托/错误透传/Flow 响应式）、平台接入状态与能力声明、播放状态观察契约、播放来源契约、本地音频导入/移除用例（授权 flags、回滚、幂等复用、并发、取消清理、删除顺序与失败重试）、本地音频播放准备/资源释放与移除共享协调边界（可控挂起点交错、幂等释放、非当前曲目隔离、等待锁取消、异常后释放锁）；
+  - `core-domain/src/test/kotlin`：领域模型校验、`DomainResult` 变换、基础用例逻辑、收藏模型/来源身份校验与隔离、收藏用例层（四个 UseCase 委托/错误透传/Flow 响应式）、平台接入状态与能力声明、播放状态观察契约、播放来源契约、本地音频导入/移除用例（授权 flags、回滚、幂等复用、并发、取消清理、删除顺序与失败重试）、本地音频播放准备/资源释放与移除共享协调边界（可控挂起点交错、幂等释放、非当前曲目隔离、等待锁取消、异常后释放锁）、本地播放准备用例（实时 URI/授权三态/失败清理/原子释放/身份切换/释放后禁用）、`core-player` 状态映射；
   - `core-data/src/test/kotlin`：Domain ↔ Entity Mapper（含 `localAudioId` ↔ `audioId` 映射）、来源身份列映射与跨 Provider/Local 隔离、`LocalAudioRepositoryImpl` 注册/查询/删除/Flow/异常映射/取消传播/`findAudioFileByContentUri`；
   - `core-adapters/src/test/kotlin`：本地音频导入规则（content URI、MIME、显示名/标题兜底、时长解析）、`AndroidUriPermissionGateway`（仅读取授权、幂等释放、失败映射）、`AndroidAudioMetadataReader`（元数据、不可访问错误通用化、非音频拒绝）与 `AndroidAudioMetadataSource` 会话释放；
   - `app/src/test/kotlin`：导航路由定义校验、`AppContainer` 延迟初始化、Repository/UseCase 实例复用与四个 UseCase 委托同一 Fake 仓库（轻量接线测试）、
@@ -321,8 +334,8 @@ AppContainer（app/di，应用依赖装配入口，接收 Context 并使用 appl
 
 ## 11. 已知限制
 
-- `core-adapters` 已实现本地音频 SAF URI 读取授权与元数据读取适配，`core-player`、`core-auth` 仍为基础结构，均未实现真实平台/播放/登录业务；
-- `core-data` 已实现本地收藏与本地音频资源（Schema v2）Room 持久化；`app` 已实现 SAF 本地音频导入、列表与移除（不复制/扫描音频文件、不播放）；无 Media3 播放实现、无音乐平台接入、无云端同步；
+- `core-adapters` 已实现本地音频 SAF URI 读取授权与元数据读取适配，`core-player` 已实现真实 Media3 ExoPlayer 本地前台播放，`core-auth` 仍为基础结构，均未实现任何真实平台/账号业务；
+- `core-data` 已实现本地收藏与本地音频资源（Schema v2）Room 持久化；`app` 已实现 SAF 本地音频导入、列表、移除与前台播放（播放不复制/扫描音频文件、不后台、不通知）；无音乐平台接入、无云端同步；
 - 应用仅声明必要的 launcher Activity，Manifest 不主动声明任何功能权限（网络/存储/麦克风/位置等）；
 - 构建环境当前由 AGP 8.7.3 默认选择 Build-Tools 34.0.0（CI 预装 35.0.0）；如需强制固定
   Build-Tools 35.0.0，需主管 AI 另行授权调整模块 Gradle 配置。
