@@ -82,6 +82,7 @@ fun LocalAudioScreen(
     var pendingRemoval by remember { mutableStateOf<LocalAudioFile?>(null) }
     val isImporting = uiState.importStatus == LocalAudioImportStatus.Importing
     val isRemoving = uiState.removeStatus is LocalAudioRemoveStatus.Removing
+    val operationsIdle = !isImporting && !isRemoving
 
     Scaffold(
         modifier = modifier
@@ -120,7 +121,7 @@ fun LocalAudioScreen(
 
             Button(
                 onClick = onPickAudio,
-                enabled = !isImporting,
+                enabled = !isImporting && !isRemoving,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag(LOCAL_AUDIO_IMPORT_BUTTON_TEST_TAG),
@@ -214,7 +215,7 @@ fun LocalAudioScreen(
                                 items(items = library.files, key = { file -> file.audioId }) { file ->
                                     LocalAudioItemCard(
                                         file = file,
-                                        actionsEnabled = !isRemoving,
+                                        actionsEnabled = !isRemoving && !isImporting,
                                         onRequestRemove = { pendingRemoval = file },
                                     )
                                 }
@@ -242,6 +243,7 @@ fun LocalAudioScreen(
                         onRemoveAudio(removalTarget.audioId)
                         pendingRemoval = null
                     },
+                    enabled = operationsIdle,
                     modifier = Modifier.testTag(LOCAL_AUDIO_CONFIRM_REMOVE_TEST_TAG),
                 ) {
                     Text(text = "确认移除")

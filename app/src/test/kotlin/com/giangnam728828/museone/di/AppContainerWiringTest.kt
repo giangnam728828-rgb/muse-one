@@ -5,11 +5,9 @@ import com.giangnam728828.museone.domain.favorite.FavoriteSource
 import com.giangnam728828.museone.domain.favorite.FavoriteTrack
 import com.giangnam728828.museone.domain.favorite.FavoriteTrackDraft
 import com.giangnam728828.museone.domain.localaudio.AudioMetadataReader
-import com.giangnam728828.museone.domain.localaudio.ImportLocalAudioUseCase
 import com.giangnam728828.museone.domain.localaudio.LocalAudioFile
 import com.giangnam728828.museone.domain.localaudio.LocalAudioMetadata
-import com.giangnam728828.museone.domain.localaudio.LocalAudioSelection
-import com.giangnam728828.museone.domain.localaudio.RemoveLocalAudioUseCase
+import com.giangnam728828.museone.domain.localaudio.LocalAudioOperationCoordinator
 import com.giangnam728828.museone.domain.localaudio.UriPermissionGateway
 import com.giangnam728828.museone.domain.repository.FavoriteRepository
 import com.giangnam728828.museone.domain.repository.LocalAudioRepository
@@ -53,6 +51,7 @@ class AppContainerWiringTest {
         assertFalse(container.isLocalAudioRepositoryInitialized)
         assertFalse(container.isImportLocalAudioUseCaseInitialized)
         assertFalse(container.isRemoveLocalAudioUseCaseInitialized)
+        assertFalse(container.isLocalAudioOperationCoordinatorInitialized)
         assertFalse(databaseLazy.isInitialized())
         assertFalse(repositoryLazy.isInitialized())
     }
@@ -72,6 +71,7 @@ class AppContainerWiringTest {
         assertFalse(container.isLocalAudioRepositoryInitialized)
         assertFalse(container.isImportLocalAudioUseCaseInitialized)
         assertFalse(container.isRemoveLocalAudioUseCaseInitialized)
+        assertFalse(container.isLocalAudioOperationCoordinatorInitialized)
         assertFalse(container.isDatabaseInitialized)
     }
 
@@ -210,16 +210,20 @@ class AppContainerWiringTest {
 
         assertFalse(container.isImportLocalAudioUseCaseInitialized)
         assertFalse(container.isRemoveLocalAudioUseCaseInitialized)
+        assertFalse(container.isLocalAudioOperationCoordinatorInitialized)
         assertFalse(container.isLocalAudioRepositoryInitialized)
 
         val importUseCase = container.importLocalAudioUseCase
         assertTrue(container.isImportLocalAudioUseCaseInitialized)
+        assertTrue(container.isLocalAudioOperationCoordinatorInitialized)
         assertFalse(container.isRemoveLocalAudioUseCaseInitialized)
         assertTrue(container.isLocalAudioRepositoryInitialized)
+        val coordinator = container.localAudioOperationCoordinator
         assertSame(importUseCase, container.importLocalAudioUseCase)
 
         val removeUseCase = container.removeLocalAudioUseCase
         assertTrue(container.isRemoveLocalAudioUseCaseInitialized)
+        assertSame(coordinator, container.localAudioOperationCoordinator)
         assertSame(removeUseCase, container.removeLocalAudioUseCase)
         assertSame(localAudioRepositoryLazy.value, container.localAudioRepository)
         assertEquals(1, localAudioRepositoryCreations)
@@ -236,24 +240,16 @@ class AppContainerWiringTest {
             databaseLazy = databaseLazy,
             favoriteRepositoryLazy = repositoryLazy,
             localAudioRepositoryLazy = localAudioRepositoryLazy,
-            importLocalAudioUseCaseLazy = lazy {
-                ImportLocalAudioUseCase(
-                    localAudioRepository = localAudioRepositoryLazy.value,
-                    uriPermissionGateway = NoopUriPermissionGateway,
-                    audioMetadataReader = NoopAudioMetadataReader,
-                )
-            },
-            removeLocalAudioUseCaseLazy = lazy {
-                RemoveLocalAudioUseCase(
-                    localAudioRepository = localAudioRepositoryLazy.value,
-                    uriPermissionGateway = NoopUriPermissionGateway,
-                )
-            },
+            uriPermissionGatewayLazy = lazy { NoopUriPermissionGateway },
+            audioMetadataReaderLazy = lazy { NoopAudioMetadataReader },
+            localAudioOperationCoordinatorLazy =
+                lazy(LazyThreadSafetyMode.SYNCHRONIZED) { LocalAudioOperationCoordinator() },
         )
     }
 
     private object NoopUriPermissionGateway : UriPermissionGateway {
-        override fun hasPersistedReadPermission(contentUri: String): Boolean = false
+        override fun hasPersistedReadPermission(contentUri: String): DomainResult<Boolean> =
+            DomainResult.Success(false)
 
         override fun takePersistedReadPermission(contentUri: String): DomainResult<Unit> =
             DomainResult.Success(Unit)

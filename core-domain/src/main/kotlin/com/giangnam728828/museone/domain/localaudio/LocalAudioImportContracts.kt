@@ -30,9 +30,17 @@ data class LocalAudioMetadata(
  */
 interface UriPermissionGateway {
     /**
-     * 当前应用是否已持有该 URI 的持久化读取授权。
+     * 查询当前应用是否已持有该 URI 的持久化读取授权。
+     *
+     * 必须区分三种状态：
+     * - `Success(true)`：已持有持久读取授权；
+     * - `Success(false)`：确认未持有持久读取授权（含非 `content://` 输入）；
+     * - `Failure`：无法确认授权状态（平台检查失败），错误信息必须是通用文案，
+     *   不得包含 URI、文件名或原始异常文本。
+     *
+     * 调用方不得将 `Failure` 当作“未持有授权”处理。
      */
-    fun hasPersistedReadPermission(contentUri: String): Boolean
+    fun hasPersistedReadPermission(contentUri: String): DomainResult<Boolean>
 
     /**
      * 获取该 URI 的持久化读取授权（仅读取）。

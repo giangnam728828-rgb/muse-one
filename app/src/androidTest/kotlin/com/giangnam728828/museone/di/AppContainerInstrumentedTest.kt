@@ -117,7 +117,11 @@ class AppContainerInstrumentedTest {
 
         val importUseCase = container.importLocalAudioUseCase
         assertTrue(container.isImportLocalAudioUseCaseInitialized)
+        assertTrue(container.isLocalAudioOperationCoordinatorInitialized)
         assertFalse(container.isRemoveLocalAudioUseCaseInitialized)
         assertSame(importUseCase, container.importLocalAudioUseCase)
+        val coordinator = container.localAudioOperationCoordinator
+        container.removeLocalAudioUseCase
+        assertSame(coordinator, container.localAudioOperationCoordinator)
     }
 }

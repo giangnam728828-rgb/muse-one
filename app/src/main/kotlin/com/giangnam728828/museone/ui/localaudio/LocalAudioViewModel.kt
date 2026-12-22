@@ -37,8 +37,12 @@ class LocalAudioViewModel(
     private val retryTrigger = MutableStateFlow(0)
     private val importStatus = MutableStateFlow<LocalAudioImportStatus>(LocalAudioImportStatus.Idle)
     private val removeStatus = MutableStateFlow<LocalAudioRemoveStatus>(LocalAudioRemoveStatus.Idle)
-    private val importInFlight = AtomicBoolean(false)
-    private val removeInFlight = AtomicBoolean(false)
+
+    /**
+     * 导入与移除共用的单次提交门闩：任一操作进行期间拒绝同时提交另一类操作。
+     * 此门闩仅为 UI 交互层辅助保护，跨用例一致性仍由领域层共享协调器保证。
+     */
+    private val operationInFlight = AtomicBoolean(false)
 
     private val libraryState: Flow<LocalAudioLibraryState> = retryTrigger.flatMapLatest {
         flow {
@@ -87,9 +91,10 @@ class LocalAudioViewModel(
 
     /**
      * 导入用户在系统文件选择器中选择的单个音频文件；已有同 contentUri 或并发重复提交时由用例与互斥保护。
+     * 移除进行中时忽略新的导入请求。
      */
     fun importAudio(selection: LocalAudioSelection) {
-        if (!importInFlight.compareAndSet(false, true)) return
+        if (!operationInFlight.compareAndSet(false, true)) return
         importStatus.value = LocalAudioImportStatus.Importing
         removeStatus.value = LocalAudioRemoveStatus.Idle
         viewModelScope.launch {
@@ -106,16 +111,16 @@ class LocalAudioViewModel(
             } catch (_: Throwable) {
                 importStatus.value = LocalAudioImportStatus.Failed(LOCAL_AUDIO_IMPORT_FAILURE_MESSAGE)
             } finally {
-                importInFlight.set(false)
+                operationInFlight.set(false)
             }
         }
     }
 
     /**
-     * 从 MUSE ONE 本地音频库移除资源登记（UI 层确认后调用）。
+     * 从 MUSE ONE 本地音频库移除资源登记（UI 层确认后调用）。导入进行中时忽略新的移除请求。
      */
     fun removeAudio(audioId: String) {
-        if (!removeInFlight.compareAndSet(false, true)) return
+        if (!operationInFlight.compareAndSet(false, true)) return
         removeStatus.value = LocalAudioRemoveStatus.Removing(audioId)
         importStatus.value = LocalAudioImportStatus.Idle
         viewModelScope.launch {
@@ -132,7 +137,7 @@ class LocalAudioViewModel(
             } catch (_: Throwable) {
                 removeStatus.value = LocalAudioRemoveStatus.Failed(LOCAL_AUDIO_REMOVE_FAILURE_MESSAGE)
             } finally {
-                removeInFlight.set(false)
+                operationInFlight.set(false)
             }
         }
     }

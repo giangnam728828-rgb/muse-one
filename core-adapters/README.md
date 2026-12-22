@@ -20,5 +20,5 @@
 ## 当前状态
 
 - 构建配置已迁移至 Version Catalog 并仅依赖 `core-domain`（不依赖 `core-data`/`core-player`），无 DI 框架；
-- 已实现 `localaudio` 包：`AndroidUriPermissionGateway`、`AndroidAudioMetadataReader` 及内部规则/接缝（`LocalAudioImportRules`、`AudioMetadataSource`、`AudioMetadataSession`）；JVM 单元测试覆盖授权获取/释放/幂等/失败映射、元数据兜底、非音频拒绝、不可访问错误通用化与会话释放；
+- 已实现 `localaudio` 包：`AndroidUriPermissionGateway`、`AndroidAudioMetadataReader` 及内部规则/接缝（`LocalAudioImportRules`、`AudioMetadataSource`、`AudioMetadataSession`）；`hasPersistedReadPermission` 返回 `DomainResult<Boolean>`，将平台检查异常映射为不含 URI/原始异常文本的通用失败而非 `false`；JVM 单元测试覆盖授权状态三态区分、获取/释放/幂等/失败映射、检查失败时释放中止、元数据兜底、非音频拒绝、不可访问错误通用化与会话释放；
 - 未实现任何真实音乐平台 API/SDK、网络请求、OAuth、Cookie/Token、音频复制、下载或播放功能；不输出 URI/文件名/标题日志。

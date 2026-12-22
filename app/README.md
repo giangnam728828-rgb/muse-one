@@ -23,7 +23,7 @@
   - `favoriteRepository: FavoriteRepository` —— 使用 `core-data` 的 `FavoriteRepositoryImpl(database)`；
   - `localAudioRepository: LocalAudioRepository` —— `core-data` 的 `LocalAudioRepositoryImpl(database)`；
   - `addFavoriteUseCase`、`removeFavoriteUseCase`、`observeFavoritesUseCase`、`getFavoriteUseCase` —— 构造时注入同一个 `favoriteRepository` 实例；
-  - `importLocalAudioUseCase: ImportLocalAudioUseCase`（应用级单例，内部共享同一互斥锁）与 `removeLocalAudioUseCase: RemoveLocalAudioUseCase` —— 注入 `localAudioRepository`、`AndroidUriPermissionGateway(applicationContext)` 与 `AndroidAudioMetadataReader(applicationContext)`（core-adapters）。
+  - `importLocalAudioUseCase: ImportLocalAudioUseCase` 与 `removeLocalAudioUseCase: RemoveLocalAudioUseCase` —— 应用级单例，构造时共享注入同一个 `LocalAudioOperationCoordinator` 实例，使导入与移除的授权检查/获取/释放及数据库变更在共享互斥锁内串行执行；同时注入 `localAudioRepository`、`AndroidUriPermissionGateway(applicationContext)` 与 `AndroidAudioMetadataReader(applicationContext)`（core-adapters）。
 - 同一 `AppContainer` 生命周期内重复获取返回同一实例；Room/适配器类型仅用于 `app`/`core-data`/`core-adapters`，不泄漏到 `core-domain`/`core-ui`。
 
 ## 访问方式

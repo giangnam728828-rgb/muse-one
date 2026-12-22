@@ -167,6 +167,30 @@ class LocalAudioScreenTest {
     }
 
     @Test
+    fun importingState_disablesRemoveAction() {
+        setContent(
+            LocalAudioUiState(
+                library = LocalAudioLibraryState.Loaded(listOf(audioFile)),
+                importStatus = LocalAudioImportStatus.Importing,
+            ),
+        )
+
+        composeRule.onNodeWithTag(localAudioRemoveTestTag("audio-001")).assertIsNotEnabled()
+    }
+
+    @Test
+    fun removingState_disablesImportButton() {
+        setContent(
+            LocalAudioUiState(
+                library = LocalAudioLibraryState.Loaded(listOf(audioFile)),
+                removeStatus = LocalAudioRemoveStatus.Removing("audio-001"),
+            ),
+        )
+
+        composeRule.onNodeWithTag(LOCAL_AUDIO_IMPORT_BUTTON_TEST_TAG).assertIsNotEnabled()
+    }
+
+    @Test
     fun errorState_showsRetryAndTriggersCallback() {
         var retried = false
         setContent(

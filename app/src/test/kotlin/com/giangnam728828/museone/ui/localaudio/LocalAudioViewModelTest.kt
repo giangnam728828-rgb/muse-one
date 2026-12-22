@@ -4,6 +4,7 @@ import com.giangnam728828.museone.domain.localaudio.AudioMetadataReader
 import com.giangnam728828.museone.domain.localaudio.ImportLocalAudioUseCase
 import com.giangnam728828.museone.domain.localaudio.LocalAudioFile
 import com.giangnam728828.museone.domain.localaudio.LocalAudioMetadata
+import com.giangnam728828.museone.domain.localaudio.LocalAudioOperationCoordinator
 import com.giangnam728828.museone.domain.localaudio.LocalAudioSelection
 import com.giangnam728828.museone.domain.localaudio.RemoveLocalAudioUseCase
 import com.giangnam728828.museone.domain.localaudio.UriPermissionGateway
@@ -74,15 +75,17 @@ class LocalAudioViewModelTest {
         reader: FakeAudioMetadataReader = FakeAudioMetadataReader(),
     ): LocalAudioViewModel {
         var sequence = 0
+        val coordinator = LocalAudioOperationCoordinator()
         return LocalAudioViewModel(
             importLocalAudioUseCase = ImportLocalAudioUseCase(
                 localAudioRepository = repository,
                 uriPermissionGateway = gateway,
                 audioMetadataReader = reader,
+                coordinator = coordinator,
                 audioIdGenerator = { "audio-${++sequence}" },
                 clock = { 5_000L },
             ),
-            removeLocalAudioUseCase = RemoveLocalAudioUseCase(repository, gateway),
+            removeLocalAudioUseCase = RemoveLocalAudioUseCase(repository, gateway, coordinator),
             localAudioRepository = repository,
         )
     }
@@ -253,8 +256,7 @@ class LocalAudioViewModelTest {
     }
 
     @Test
-    fun removeAudio_successReleasesPermissionAndUpdatesList() = runTest(testDispatcher) {
-        val file = audioFile("audio-remove-1")
+    fun removeAudio_successReleasesPermissionAndUpdatesList() = runTest(testDispatcher) {        val file = audioFile("audio-remove-1")
         val repository = FakeLocalAudioRepository().apply { seed(file) }
         val gateway = FakeUriPermissionGateway().apply { held += file.contentUri }
         val viewModel = createViewModel(repository, gateway)
@@ -293,13 +295,85 @@ class LocalAudioViewModelTest {
         assertEquals(LocalAudioLibraryState.Loaded(listOf(file)), viewModel.uiState.value.library)
     }
 
+    @Test
+    fun importAudio_whileRemovingIgnoresSubmission() = runTest(testDispatcher) {
+        val file = audioFile("audio-remove-3")
+        val repository = FakeLocalAudioRepository().apply {
+            seed(file)
+            removeGate = CompletableDeferred()
+            removeStarted = CompletableDeferred()
+        }
+        val gateway = FakeUriPermissionGateway().apply { held += file.contentUri }
+        val reader = FakeAudioMetadataReader()
+        val viewModel = createViewModel(repository, gateway, reader)
+        collectUiStates(viewModel)
+        advanceUntilIdle()
+
+        viewModel.removeAudio(file.audioId)
+        runCurrent()
+        repository.removeStarted!!.await()
+
+        viewModel.importAudio(selection(uri = file.contentUri))
+        runCurrent()
+
+        assertEquals(LocalAudioRemoveStatus.Removing(file.audioId), viewModel.uiState.value.removeStatus)
+        assertEquals(LocalAudioImportStatus.Idle, viewModel.uiState.value.importStatus)
+        assertEquals(0, reader.calls)
+        assertEquals(0, gateway.takeCalls)
+        assertEquals(0, repository.registerCalls)
+
+        repository.removeGate!!.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(LocalAudioRemoveStatus.Removed, viewModel.uiState.value.removeStatus)
+        assertTrue(repository.files.isEmpty())
+        assertEquals(0, reader.calls)
+    }
+
+    @Test
+    fun removeAudio_whileImportingIgnoresSubmission() = runTest(testDispatcher) {
+        val repository = FakeLocalAudioRepository()
+        val gateway = FakeUriPermissionGateway()
+        val readerGate = CompletableDeferred<Unit>()
+        val readerStarted = CompletableDeferred<Unit>()
+        val reader = FakeAudioMetadataReader().apply {
+            gate = readerGate
+            started = readerStarted
+        }
+        val viewModel = createViewModel(repository, gateway, reader)
+        collectUiStates(viewModel)
+        advanceUntilIdle()
+
+        viewModel.importAudio(selection())
+        runCurrent()
+        readerStarted.await()
+        assertEquals(LocalAudioImportStatus.Importing, viewModel.uiState.value.importStatus)
+
+        viewModel.removeAudio("audio-1")
+        runCurrent()
+
+        assertEquals(LocalAudioRemoveStatus.Idle, viewModel.uiState.value.removeStatus)
+        assertEquals(0, repository.getCalls)
+
+        readerGate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(LocalAudioImportStatus.Imported, viewModel.uiState.value.importStatus)
+        assertEquals(LocalAudioRemoveStatus.Idle, viewModel.uiState.value.removeStatus)
+        assertEquals(1, repository.files.size)
+        assertEquals(1, repository.registerCalls)
+    }
+
     private class FakeLocalAudioRepository : LocalAudioRepository {
         val files = linkedMapOf<String, LocalAudioFile>()
         private val state = MutableStateFlow<DomainResult<List<LocalAudioFile>>>(DomainResult.Success(emptyList()))
         var observeCalls = 0
         var registerCalls = 0
+        var getCalls = 0
         var failNextObserve = false
         var observeException: Throwable? = null
+        var removeGate: CompletableDeferred<Unit>? = null
+        var removeStarted: CompletableDeferred<Unit>? = null
 
         fun seed(file: LocalAudioFile) {
             files[file.audioId] = file
@@ -323,6 +397,7 @@ class LocalAudioViewModelTest {
         }
 
         override suspend fun getAudioFile(audioId: String): DomainResult<LocalAudioFile> {
+            getCalls += 1
             val file = files[audioId]
             return if (file == null) {
                 DomainResult.Failure(DomainError.NotFound("Audio file not found"))
@@ -345,6 +420,8 @@ class LocalAudioViewModelTest {
         }
 
         override suspend fun removeAudioFile(audioId: String): DomainResult<Unit> {
+            removeStarted?.complete(Unit)
+            removeGate?.await()
             return if (files.remove(audioId) != null) {
                 publish()
                 DomainResult.Success(Unit)
@@ -361,7 +438,8 @@ class LocalAudioViewModelTest {
         var takeFailure: DomainError? = null
         var releaseFailure: DomainError? = null
 
-        override fun hasPersistedReadPermission(contentUri: String): Boolean = contentUri in held
+        override fun hasPersistedReadPermission(contentUri: String): DomainResult<Boolean> =
+            DomainResult.Success(contentUri in held)
 
         override fun takePersistedReadPermission(contentUri: String): DomainResult<Unit> {
             takeCalls += 1

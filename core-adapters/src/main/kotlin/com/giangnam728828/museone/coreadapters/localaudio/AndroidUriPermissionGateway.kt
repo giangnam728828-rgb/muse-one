@@ -48,7 +48,8 @@ private class ContentResolverUriPermissionOperations(
  * 基于 Android ContentResolver 的持久 URI 读取授权网关。
  *
  * - 只申请/释放 [Intent.FLAG_GRANT_READ_URI_PERMISSION]，不获取写入权限；
- * - 授权已不存在时释放按幂等成功处理；
+ * - 授权状态查询区分“已持有 / 未持有 / 无法确认”，平台检查异常返回通用失败而非 false；
+ * - 授权已不存在时释放按幂等成功处理；无法确认授权状态时释放失败且不调用底层释放；
  * - 失败时返回通用错误，不携带 URI、文件名或原始异常文本，也不输出日志。
  */
 class AndroidUriPermissionGateway internal constructor(
@@ -61,14 +62,18 @@ class AndroidUriPermissionGateway internal constructor(
         ),
     )
 
-    override fun hasPersistedReadPermission(contentUri: String): Boolean {
-        if (!LocalAudioImportRules.isContentUri(contentUri)) return false
+    override fun hasPersistedReadPermission(contentUri: String): DomainResult<Boolean> {
+        if (!LocalAudioImportRules.isContentUri(contentUri)) {
+            return DomainResult.Success(false)
+        }
         return try {
-            operations.persistedReadPermissionUris().any { persistedUri -> persistedUri == contentUri }
+            DomainResult.Success(
+                operations.persistedReadPermissionUris().any { persistedUri -> persistedUri == contentUri },
+            )
         } catch (_: SecurityException) {
-            false
+            DomainResult.Failure(DomainError.Unavailable("Unable to check audio read permission"))
         } catch (_: RuntimeException) {
-            false
+            DomainResult.Failure(DomainError.Unavailable("Unable to check audio read permission"))
         }
     }
 
@@ -90,17 +95,26 @@ class AndroidUriPermissionGateway internal constructor(
         if (!LocalAudioImportRules.isContentUri(contentUri)) {
             return DomainResult.Failure(DomainError.InvalidInput("Invalid audio content URI"))
         }
-        if (!hasPersistedReadPermission(contentUri)) {
+        val held = when (val checked = hasPersistedReadPermission(contentUri)) {
+            is DomainResult.Failure -> return checked
+            is DomainResult.Success -> checked.value
+        }
+        if (!held) {
             return DomainResult.Success(Unit)
         }
         return try {
             operations.releaseReadPermission(contentUri)
             DomainResult.Success(Unit)
         } catch (_: SecurityException) {
-            if (!hasPersistedReadPermission(contentUri)) {
-                DomainResult.Success(Unit)
-            } else {
-                DomainResult.Failure(DomainError.Unavailable("Unable to release audio read permission"))
+            when (val rechecked = hasPersistedReadPermission(contentUri)) {
+                is DomainResult.Failure -> rechecked
+                is DomainResult.Success -> {
+                    if (!rechecked.value) {
+                        DomainResult.Success(Unit)
+                    } else {
+                        DomainResult.Failure(DomainError.Unavailable("Unable to release audio read permission"))
+                    }
+                }
             }
         } catch (_: RuntimeException) {
             DomainResult.Failure(DomainError.Unavailable("Unable to release audio read permission"))

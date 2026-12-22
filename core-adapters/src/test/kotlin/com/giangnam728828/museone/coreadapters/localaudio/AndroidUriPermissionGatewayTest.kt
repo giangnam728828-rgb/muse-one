@@ -16,22 +16,57 @@ class AndroidUriPermissionGatewayTest {
         val operations = FakeUriPermissionOperations().apply { held += uri }
         val gateway = AndroidUriPermissionGateway(operations)
 
-        assertTrue(gateway.hasPersistedReadPermission(uri))
-        assertFalse(gateway.hasPersistedReadPermission("content://muse.test/audio/other"))
-        assertFalse(gateway.hasPersistedReadPermission("file:///storage/a.flac"))
-        assertFalse(gateway.hasPersistedReadPermission("content://muse.test/audio 1"))
+        assertEquals(DomainResult.Success(true), gateway.hasPersistedReadPermission(uri))
+        assertEquals(
+            DomainResult.Success(false),
+            gateway.hasPersistedReadPermission("content://muse.test/audio/other"),
+        )
+        assertEquals(DomainResult.Success(false), gateway.hasPersistedReadPermission("file:///storage/a.flac"))
+        assertEquals(DomainResult.Success(false), gateway.hasPersistedReadPermission("content://muse.test/audio 1"))
     }
 
     @Test
-    fun hasPersistedReadPermission_returnsFalseOnPlatformException() {
+    fun hasPersistedReadPermission_returnsGenericFailureOnPlatformException() {
         val operations = FakeUriPermissionOperations()
         val gateway = AndroidUriPermissionGateway(operations)
 
-        operations.listThrows = SecurityException("denied")
-        assertFalse(gateway.hasPersistedReadPermission(uri))
+        operations.listThrows = SecurityException("raw denied $uri")
+        val securityResult = gateway.hasPersistedReadPermission(uri)
+        assertTrue(securityResult is DomainResult.Failure)
+        val securityError = (securityResult as DomainResult.Failure).error
+        assertTrue(securityError is DomainError.Unavailable)
+        assertEquals("Unable to check audio read permission", securityError.message)
+        assertFalse(securityError.message.contains(uri))
+        assertFalse(securityError.message.contains("raw denied"))
 
-        operations.listThrows = IllegalStateException("broken")
-        assertFalse(gateway.hasPersistedReadPermission(uri))
+        operations.listThrows = IllegalStateException("raw broken $uri")
+        val otherResult = gateway.hasPersistedReadPermission(uri)
+        assertTrue(otherResult is DomainResult.Failure)
+        val otherError = (otherResult as DomainResult.Failure).error
+        assertTrue(otherError is DomainError.Unavailable)
+        assertEquals("Unable to check audio read permission", otherError.message)
+        assertFalse(otherError.message.contains(uri))
+        assertFalse(otherError.message.contains("raw broken"))
+    }
+
+    @Test
+    fun releasePersistedReadPermission_checkFailure_stopsWithoutReleasing() {
+        val operations = FakeUriPermissionOperations().apply {
+            held += uri
+            listThrows = IllegalStateException("raw broken $uri")
+        }
+        val gateway = AndroidUriPermissionGateway(operations)
+
+        val result = gateway.releasePersistedReadPermission(uri)
+
+        assertTrue(result is DomainResult.Failure)
+        val error = (result as DomainResult.Failure).error
+        assertTrue(error is DomainError.Unavailable)
+        assertEquals("Unable to check audio read permission", error.message)
+        assertFalse(error.message.contains(uri))
+        assertFalse(error.message.contains("raw broken"))
+        assertTrue(operations.releaseCalls.isEmpty())
+        assertTrue(operations.held.contains(uri))
     }
 
     @Test

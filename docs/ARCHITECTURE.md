@@ -172,20 +172,23 @@ UI（LocalAudioScreen / LocalAudioRoute）
         ▼
 LocalAudioViewModel（导入/移除状态 + observeAudioFiles Flow）
         │
-        ├── ImportLocalAudioUseCase（应用容器单例，Mutex 串行 + contentUri 精确去重）
+        ├── ImportLocalAudioUseCase ──┐
         │        ├── LocalAudioRepository.findAudioFileByContentUri / registerAudioFile（core-data）
         │        ├── UriPermissionGateway（core-adapters：AndroidUriPermissionGateway）
         │        └── AudioMetadataReader（core-adapters：AndroidAudioMetadataReader）
-        └── RemoveLocalAudioUseCase（先释放读取授权，再删除资源登记）
+        └── RemoveLocalAudioUseCase ──┤  共享同一个 LocalAudioOperationCoordinator（单一 Mutex）
+                 ├── LocalAudioRepository.getAudioFile / removeAudioFile（core-data）
+                 └── UriPermissionGateway（先释放读取授权，再删除资源登记）
 ```
 
 - **SAF：** `OpenLocalAudioContract` 使用 `Intent.ACTION_OPEN_DOCUMENT` + `CATEGORY_OPENABLE`、`type="*/*"`、`EXTRA_MIME_TYPES`（audio/mpeg、mp4、aac、flac、x-flac、ogg、wav、x-wav、3gpp、webm）、`EXTRA_ALLOW_MULTIPLE=false`；`parseResult` 仅接受 `RESULT_OK` 且 `content://` 的单个结果并保留结果 Intent 原始 flags（取消/无效返回 null，不调用 ViewModel）。
-- **授权：** `AndroidUriPermissionGateway` 只检查/获取/释放 `FLAG_GRANT_READ_URI_PERMISSION`，不申请写入权限；释放已不存在的授权按幂等成功；异常转换为不含 URI/文件名的通用错误。`ImportLocalAudioUseCase` 校验 `content://`、读取授权 flag 与可持久化 flag 后才获取持久授权。
-- **去重：** 导入用例先按完整 `contentUri` 精确调用 `findAudioFileByContentUri`，已有记录且授权有效时直接复用；授权失效时重新取得授权并复用原记录，不新建资源。`ImportLocalAudioUseCase` 在 `AppContainer` 中为单例并通过内部 `Mutex` 串行化并发导入；当前 Schema v2 **没有** `contentUri` 唯一索引，去重为应用层串行查询策略（不做内容哈希/文件复制、不升级 Schema）。
+- **授权：** `AndroidUriPermissionGateway` 只检查/获取/释放 `FLAG_GRANT_READ_URI_PERMISSION`，不申请写入权限；`hasPersistedReadPermission` 返回 `DomainResult<Boolean>`，区分已持有（`Success(true)`）、未持有（`Success(false)`）与无法确认（`Failure`，通用错误不含 URI/原始异常）；释放已不存在的授权按幂等成功，检查失败时停止且不调用底层释放。`ImportLocalAudioUseCase` 校验 `content://`、读取授权 flag 与可持久化 flag 后才获取持久授权。
+- **并发一致性（LOCAL-AUDIO-IMPORT-01-R1）：** 新增 `LocalAudioOperationCoordinator`，由 `AppContainer` 以应用级单例装配并同时注入 `ImportLocalAudioUseCase` 与 `RemoveLocalAudioUseCase`。两个用例的完整关键区（按 contentUri/audioId 查询记录、检查/获取/释放持久授权、注册/删除记录）都在同一把共享互斥锁内执行，禁止用例各自创建独立互斥锁；选择全局单锁而非按 URI/audioId 细粒度锁，避免同一资源的导入与移除因锁键不同而交错。授权状态检查失败时：移除以通用错误停止并保留数据库记录，导入不假定授权不存在、不返回虚假成功。UI 层在导入进行时禁用移除、移除进行时禁用导入，并在 ViewModel 中以单一在途门闩拒绝同时提交，仅作辅助保护。
+- **去重：** 导入用例先按完整 `contentUri` 精确调用 `findAudioFileByContentUri`，已有记录且授权有效时直接复用；确认授权失效时重新取得授权并复用原记录，不新建资源。当前 Schema v2 **没有** `contentUri` 唯一索引，去重为应用层串行查询策略（不做内容哈希/文件复制、不升级 Schema）。
 - **回滚：** 取得持久授权后元数据读取/数据库注册失败（或协程取消）时尽力释放本次授权；取消场景在 `NonCancellable` 中清理后重新抛出 `CancellationException`；清理失败不覆盖原始失败/取消，不记录 URI 或异常内容。
 - **元数据：** `AndroidAudioMetadataReader` 通过 `ContentResolver.getType`、`OpenableColumns.DISPLAY_NAME` 与 `MediaMetadataRetriever` 读取 `displayName`、`mimeType`、`durationMs`、`titleFallback`；显示名缺失使用「未命名音频」，嵌入标题缺失使用显示名，时长缺失/非法为 null，MIME 无法识别为 null，明确非音频 MIME 拒绝导入；嵌入式标签读取失败容忍为 null；`MediaMetadataRetriever` 在所有路径释放；资源不可访问返回通用失败（不泄露 URI/名称/异常）。不持久化 artist/album/artwork。
-- **移除：** `RemoveLocalAudioUseCase` 按 audioId 读取记录 → 若持有授权则先释放（失败则保留记录并返回通用失败）→ 授权已不存在按幂等成功 → 调用 `removeAudioFile`；数据库删除失败时保留可重试状态（授权已释放，重试跳过释放直接删除）。仅移除资源登记并释放 MUSE ONE 的授权，不删除设备上的音频文件；关联收藏保留，`favorite_tracks.audioId` 由外键 `ON DELETE SET NULL` 置空。
-- **UI 与装配：** 首页「本地音频库」入口 → `local_audio_library` 路由；`LocalAudioViewModel` 只依赖 `ImportLocalAudioUseCase`、`RemoveLocalAudioUseCase` 与 `LocalAudioRepository`，经 `LocalAudioViewModelFactory` 从 `AppContainer` 单例用例构造。页面包含「导入本地音频」按钮、「返回首页」、导入中/成功/失败提示、Loading/空态/列表/错误重试、标题兜底名/显示名/时长展示、移除确认对话框（取消不删除、确认调用移除）及移除状态提示；不提供播放或平台功能，不新增 Manifest 权限。
+- **移除：** `RemoveLocalAudioUseCase` 在共享协调器内按 audioId 读取记录 → 检查授权状态（失败则保留记录并返回通用失败）→ 若持有授权则先释放（失败则保留记录并返回通用失败）→ 确认已不存在按幂等成功 → 调用 `removeAudioFile`；数据库删除失败时保留可重试状态（授权已释放，重试跳过释放直接删除）。仅移除资源登记并释放 MUSE ONE 的授权，不删除设备上的音频文件；关联收藏保留，`favorite_tracks.audioId` 由外键 `ON DELETE SET NULL` 置空。
+- **UI 与装配：** 首页「本地音频库」入口 → `local_audio_library` 路由；`LocalAudioViewModel` 只依赖 `ImportLocalAudioUseCase`、`RemoveLocalAudioUseCase` 与 `LocalAudioRepository`，经 `LocalAudioViewModelFactory` 从 `AppContainer` 单例用例构造。页面包含「导入本地音频」按钮、「返回首页」、导入中/成功/失败提示、Loading/空态/列表/错误重试、标题兜底名/显示名/时长展示、移除确认对话框（取消不删除、确认调用移除）及移除状态提示；导入进行时禁用移除操作（含确认按钮），移除进行时禁用导入按钮，不提供播放或平台功能，不新增 Manifest 权限。
 
 ## 7. 本地收藏领域用例层（FAVORITES-USECASE-01）
 
