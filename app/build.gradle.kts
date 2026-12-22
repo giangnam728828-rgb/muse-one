@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "com.giangnam728828.museone"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.giangnam728828.museone"

@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "com.giangnam728828.museone.coreplayer"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         minSdk = 26
@@ -24,4 +24,6 @@ android {
 dependencies {
     implementation(project(":core-domain"))
     implementation(libs.androidx.media3.exoplayer)
+
+    testImplementation(libs.junit)
 }

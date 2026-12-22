@@ -78,6 +78,8 @@ fun MuseNavHost(
                 LocalAudioViewModelFactory(
                     importLocalAudioUseCase = container.importLocalAudioUseCase,
                     removeLocalAudioUseCase = container.removeLocalAudioUseCase,
+                    prepareLocalAudioPlaybackUseCase = container.prepareLocalAudioPlaybackUseCase,
+                    playbackController = container.playbackController,
                     localAudioRepository = container.localAudioRepository,
                 )
             }

@@ -6,9 +6,15 @@ import com.giangnam728828.museone.domain.localaudio.LocalAudioFile
 import com.giangnam728828.museone.domain.localaudio.LocalAudioMetadata
 import com.giangnam728828.museone.domain.localaudio.LocalAudioOperationCoordinator
 import com.giangnam728828.museone.domain.localaudio.LocalAudioSelection
+import com.giangnam728828.museone.domain.localaudio.PrepareLocalAudioPlaybackUseCase
 import com.giangnam728828.museone.domain.localaudio.RemoveLocalAudioUseCase
 import com.giangnam728828.museone.domain.localaudio.UriPermissionGateway
 import com.giangnam728828.museone.domain.playback.LocalAudioPlaybackResourceReleaser
+import com.giangnam728828.museone.domain.playback.PlaybackCapability
+import com.giangnam728828.museone.domain.playback.PlaybackRequest
+import com.giangnam728828.museone.domain.playback.PlaybackSnapshot
+import com.giangnam728828.museone.domain.playback.PlaybackStatus
+import com.giangnam728828.museone.domain.playback.StoppablePlaybackController
 import com.giangnam728828.museone.domain.repository.LocalAudioRepository
 import com.giangnam728828.museone.domain.result.DomainError
 import com.giangnam728828.museone.domain.result.DomainResult
@@ -74,6 +80,7 @@ class LocalAudioViewModelTest {
         repository: FakeLocalAudioRepository,
         gateway: FakeUriPermissionGateway = FakeUriPermissionGateway(),
         reader: FakeAudioMetadataReader = FakeAudioMetadataReader(),
+        controller: FakePlaybackController = FakePlaybackController(),
     ): LocalAudioViewModel {
         var sequence = 0
         val coordinator = LocalAudioOperationCoordinator()
@@ -86,7 +93,15 @@ class LocalAudioViewModelTest {
                 audioIdGenerator = { "audio-${++sequence}" },
                 clock = { 5_000L },
             ),
-            removeLocalAudioUseCase = RemoveLocalAudioUseCase(repository, gateway, NoOpPlaybackResourceReleaser, coordinator),
+            removeLocalAudioUseCase = RemoveLocalAudioUseCase(repository, gateway, controller, coordinator),
+            prepareLocalAudioPlaybackUseCase = PrepareLocalAudioPlaybackUseCase(
+                localAudioRepository = repository,
+                uriPermissionGateway = gateway,
+                playbackController = controller,
+                playbackResourceReleaser = controller,
+                coordinator = coordinator,
+            ),
+            playbackController = controller,
             localAudioRepository = repository,
         )
     }
@@ -365,10 +380,196 @@ class LocalAudioViewModelTest {
         assertEquals(1, repository.registerCalls)
     }
 
-    private object NoOpPlaybackResourceReleaser : LocalAudioPlaybackResourceReleaser() {
-        override suspend fun currentLocalAudioId(): String? = null
+    @Test
+    fun playAudio_success_collectsControllerSnapshotIntoUiState() = runTest(testDispatcher) {
+        val file = audioFile("audio-play-1")
+        val repository = FakeLocalAudioRepository().apply { seed(file) }
+        val gateway = FakeUriPermissionGateway().apply { held += file.contentUri }
+        val controller = FakePlaybackController()
+        val viewModel = createViewModel(repository, gateway, controller = controller)
+        collectUiStates(viewModel)
+        advanceUntilIdle()
 
-        override suspend fun stopAndClearCurrentLocalAudio() = Unit
+        viewModel.playAudio(file.audioId)
+        advanceUntilIdle()
+
+        assertEquals(PlaybackStatus.PLAYING, viewModel.uiState.value.playback.status)
+        assertEquals(file.audioId, viewModel.uiState.value.playback.currentTrackId)
+        assertEquals(file.durationMs, viewModel.uiState.value.playback.durationMs)
+        assertEquals(false, viewModel.uiState.value.playbackPreparing)
+        assertEquals(1, controller.preparedRequests.size)
+        val source = controller.preparedRequests.single().source
+        assertTrue(source is com.giangnam728828.museone.domain.playback.PlaybackSource.LocalAudio)
+        assertEquals(file.contentUri, (source as com.giangnam728828.museone.domain.playback.PlaybackSource.LocalAudio).uri)
+    }
+
+    @Test
+    fun playAudio_permissionFalse_showsGenericFailureAndDoesNotPrepare() = runTest(testDispatcher) {
+        val file = audioFile("audio-play-2")
+        val repository = FakeLocalAudioRepository().apply { seed(file) }
+        val gateway = FakeUriPermissionGateway()
+        val controller = FakePlaybackController()
+        val viewModel = createViewModel(repository, gateway, controller = controller)
+        collectUiStates(viewModel)
+        advanceUntilIdle()
+
+        viewModel.playAudio(file.audioId)
+        advanceUntilIdle()
+
+        assertEquals(LOCAL_AUDIO_PLAYBACK_FAILURE_MESSAGE, viewModel.uiState.value.playbackFailure)
+        assertTrue(controller.preparedRequests.isEmpty())
+        assertEquals(PlaybackStatus.IDLE, viewModel.uiState.value.playback.status)
+    }
+
+    @Test
+    fun togglePauseSeekAndStop_followActualControllerSnapshot() = runTest(testDispatcher) {
+        val file = audioFile("audio-play-3")
+        val repository = FakeLocalAudioRepository().apply { seed(file) }
+        val gateway = FakeUriPermissionGateway().apply { held += file.contentUri }
+        val controller = FakePlaybackController()
+        val viewModel = createViewModel(repository, gateway, controller = controller)
+        collectUiStates(viewModel)
+        advanceUntilIdle()
+
+        viewModel.playAudio(file.audioId)
+        advanceUntilIdle()
+        viewModel.togglePlayPause()
+        advanceUntilIdle()
+        assertEquals(PlaybackStatus.PAUSED, viewModel.uiState.value.playback.status)
+
+        viewModel.togglePlayPause()
+        advanceUntilIdle()
+        assertEquals(PlaybackStatus.PLAYING, viewModel.uiState.value.playback.status)
+
+        viewModel.seekTo(45_000L)
+        advanceUntilIdle()
+        assertEquals(45_000L, viewModel.uiState.value.playback.positionMs)
+
+        viewModel.stopPlayback()
+        advanceUntilIdle()
+        assertEquals(PlaybackStatus.IDLE, viewModel.uiState.value.playback.status)
+        assertEquals(null, viewModel.uiState.value.playback.currentTrackId)
+    }
+
+    @Test
+    fun removeCurrentTrack_returnsUiToIdleViaPlaybackSnapshot() = runTest(testDispatcher) {
+        val file = audioFile("audio-play-4")
+        val repository = FakeLocalAudioRepository().apply { seed(file) }
+        val gateway = FakeUriPermissionGateway().apply { held += file.contentUri }
+        val controller = FakePlaybackController()
+        val viewModel = createViewModel(repository, gateway, controller = controller)
+        collectUiStates(viewModel)
+        advanceUntilIdle()
+
+        viewModel.playAudio(file.audioId)
+        advanceUntilIdle()
+        assertEquals(PlaybackStatus.PLAYING, viewModel.uiState.value.playback.status)
+
+        viewModel.removeAudio(file.audioId)
+        advanceUntilIdle()
+
+        assertEquals(LocalAudioRemoveStatus.Removed, viewModel.uiState.value.removeStatus)
+        assertEquals(PlaybackStatus.IDLE, viewModel.uiState.value.playback.status)
+        assertEquals(null, viewModel.uiState.value.playback.currentTrackId)
+    }
+
+    @Test
+    fun retryPlayback_afterFailure_preparesLastLocalAudioAgain() = runTest(testDispatcher) {
+        val file = audioFile("audio-play-5")
+        val repository = FakeLocalAudioRepository().apply { seed(file) }
+        val gateway = FakeUriPermissionGateway().apply { held += file.contentUri }
+        val controller = FakePlaybackController().apply {
+            prepareResult = DomainResult.Failure(DomainError.Unavailable("decode failed"))
+        }
+        val viewModel = createViewModel(repository, gateway, controller = controller)
+        collectUiStates(viewModel)
+        advanceUntilIdle()
+
+        viewModel.playAudio(file.audioId)
+        advanceUntilIdle()
+        assertEquals(LOCAL_AUDIO_PLAYBACK_FAILURE_MESSAGE, viewModel.uiState.value.playbackFailure)
+
+        controller.prepareResult = DomainResult.Success(Unit)
+        viewModel.retryPlayback()
+        advanceUntilIdle()
+
+        assertEquals(2, controller.preparedRequests.size)
+        assertEquals(PlaybackStatus.PLAYING, viewModel.uiState.value.playback.status)
+    }
+
+    private class FakePlaybackController :
+        StoppablePlaybackController,
+        LocalAudioPlaybackResourceReleaser() {
+
+        private val snapshotState = MutableStateFlow(PlaybackSnapshot())
+        val preparedRequests = mutableListOf<PlaybackRequest>()
+        var prepareResult: DomainResult<Unit> = DomainResult.Success(Unit)
+        var currentLocalAudioIdValue: String? = null
+            private set
+
+        override val capability: PlaybackCapability = PlaybackCapability()
+        override val snapshot: PlaybackSnapshot
+            get() = snapshotState.value
+
+        override fun observeSnapshot(): Flow<PlaybackSnapshot> = snapshotState
+
+        override suspend fun prepare(request: PlaybackRequest): DomainResult<Unit> {
+            preparedRequests += request
+            currentLocalAudioIdValue = when (val source = request.source) {
+                is com.giangnam728828.museone.domain.playback.PlaybackSource.LocalAudio -> source.localAudioId
+                is com.giangnam728828.museone.domain.playback.PlaybackSource.Provider -> null
+            }
+            snapshotState.value = when (prepareResult) {
+                is DomainResult.Success -> PlaybackSnapshot(
+                    status = if (request.autoPlay) PlaybackStatus.PLAYING else PlaybackStatus.READY,
+                    currentTrackId = currentLocalAudioIdValue,
+                    durationMs = request.track.durationMs,
+                )
+                is DomainResult.Failure -> PlaybackSnapshot(status = PlaybackStatus.ERROR)
+            }
+            return prepareResult
+        }
+
+        override suspend fun play() {
+            currentLocalAudioIdValue?.let {
+                snapshotState.value = PlaybackSnapshot(
+                    status = PlaybackStatus.PLAYING,
+                    currentTrackId = it,
+                    positionMs = snapshotState.value.positionMs,
+                    durationMs = snapshotState.value.durationMs,
+                )
+            }
+        }
+
+        override suspend fun pause() {
+            currentLocalAudioIdValue?.let {
+                snapshotState.value = PlaybackSnapshot(
+                    status = PlaybackStatus.PAUSED,
+                    currentTrackId = it,
+                    positionMs = snapshotState.value.positionMs,
+                    durationMs = snapshotState.value.durationMs,
+                )
+            }
+        }
+
+        override suspend fun seekTo(positionMs: Long) {
+            snapshotState.value = snapshotState.value.copy(positionMs = positionMs.coerceAtLeast(0L))
+        }
+
+        override suspend fun stopAndClear() {
+            currentLocalAudioIdValue = null
+            snapshotState.value = PlaybackSnapshot()
+        }
+
+        override suspend fun release() = stopAndClear()
+
+        override suspend fun currentLocalAudioId(): String? = currentLocalAudioIdValue
+
+        override suspend fun stopAndClearCurrentLocalAudio() = stopAndClear()
+
+        override suspend fun stopAndClearCurrentLocalAudioIfMatches(localAudioId: String) {
+            if (currentLocalAudioIdValue == localAudioId) stopAndClear()
+        }
     }
 
     private class FakeLocalAudioRepository : LocalAudioRepository {

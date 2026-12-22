@@ -3,6 +3,7 @@ package com.giangnam728828.museone.di
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.giangnam728828.museone.MuseOneApplication
+import com.giangnam728828.museone.coreplayer.Media3PlaybackController
 import com.giangnam728828.museone.coredata.local.FavoriteRepositoryImpl
 import com.giangnam728828.museone.coredata.local.LocalAudioRepositoryImpl
 import com.giangnam728828.museone.coredata.local.MuseDatabase
@@ -63,6 +64,16 @@ class AppContainerInstrumentedTest {
         assertEquals(RemoveLocalAudioUseCase::class.java, removeUseCase.javaClass)
         assertSame(importUseCase, container.importLocalAudioUseCase)
         assertSame(removeUseCase, container.removeLocalAudioUseCase)
+    }
+
+    @Test
+    fun container_providesSingleRealPlaybackControllerAndReleaserInstance() {
+        val container = app.container
+        val controller = container.playbackController
+        assertTrue(controller is Media3PlaybackController)
+        assertSame(controller, container.playbackController)
+        assertSame(controller, container.localAudioPlaybackResourceReleaser)
+        assertSame(container.prepareLocalAudioPlaybackUseCase, container.prepareLocalAudioPlaybackUseCase)
     }
 
     @Test
