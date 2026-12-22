@@ -55,9 +55,9 @@ graph TD
 | `domain.provider` | `MusicProvider`、`ProviderDescriptor`、`ProviderCapabilities`、`ProviderAccessStatus` |
 | `domain.search` | `MusicSearchQuery`、`MusicSearchPage`、`MusicSearchGateway` |
 | `domain.broker` | `MusicBroker`、`SearchMusicUseCase`、`PreparePlaybackUseCase` |
-| `domain.playback` | `PlaybackSource`、`PlaybackRequest`、`PlaybackCapability`、`PlaybackStatus`、`PlaybackSnapshot`、`PlaybackController` |
+| `domain.playback` | `PlaybackSource`、`PlaybackRequest`、`PlaybackCapability`、`PlaybackStatus`、`PlaybackSnapshot`、`PlaybackController`、`LocalAudioPlaybackResourceReleaser` |
 | `domain.favorite` | `FavoriteSource`（`Provider` / `Local`）、`FavoriteTrackDraft`、`FavoriteTrack`（可选 `localAudioId`）、`AddFavoriteUseCase`、`RemoveFavoriteUseCase`、`ObserveFavoritesUseCase`、`GetFavoriteUseCase` |
-| `domain.localaudio` | `LocalAudioFile`（独立本地音频资源模型，`contentUri` 为纯字符串）、`LocalAudioSelection`、`LocalAudioMetadata`、`UriPermissionGateway`、`AudioMetadataReader`、`ImportLocalAudioUseCase`、`RemoveLocalAudioUseCase` |
+| `domain.localaudio` | `LocalAudioFile`（独立本地音频资源模型，`contentUri` 为纯字符串）、`LocalAudioSelection`、`LocalAudioMetadata`、`UriPermissionGateway`、`AudioMetadataReader`、`LocalAudioOperationCoordinator`、`ImportLocalAudioUseCase`、`RemoveLocalAudioUseCase` |
 | `domain.repository` | `MusicRepository`、`ProviderCatalogRepository`、`FavoriteRepository`、`LocalAudioRepository`（含 `findAudioFileByContentUri`） |
 | `domain.result` | `DomainResult`（Success/Failure）、`DomainError` 及 `map/onSuccess/onFailure` |
 
@@ -94,6 +94,14 @@ graph TD
 - `PlaybackSource.LocalAudio(localAudioId, uri = null)`：本地音频文件来源，不要求 `ProviderId`；`localAudioId` 稳定非空（不以标题/艺人作为身份），`uri` 为可选本地资源引用字符串（本阶段不解析/不访问）。
 - 来源为 sealed 类型，Provider 与 LocalAudio 身份互不混淆；禁止用虚构 ProviderId 表示本地文件或把 `providerId` 改成 nullable；不引入 Android `Uri`、Media3 或 `Context` 到 `core-domain`。
 - 既有 `PlaybackSnapshot`（位置/时长非负约束）、`PlaybackStatus`、`PlaybackCapability`、`PlaybackController` 契约与职责保持不变。
+
+### 本地音频播放与移除并发协调（PLAYBACK-LOCAL-COORDINATION-01）
+
+- **播放资源释放契约：** `LocalAudioPlaybackResourceReleaser.releaseCurrentLocalAudio(localAudioId): DomainResult<Unit>` 为纯 Kotlin 契约，由后续播放层实现；仅当当前播放器持有/正在准备/播放的资源为匹配的 `PlaybackSource.LocalAudio.localAudioId` 时停止播放、清除 MediaItem 并发布 `PlaybackSnapshot(status = IDLE, currentTrackId = null)`；空闲或当前为其他本地音频/平台曲目时幂等成功且不影响其他曲目。不引入 Media3、ExoPlayer 或播放 UI。
+- **共享协调边界：** `LocalAudioOperationCoordinator` 以单一 `Mutex` 提供 `runImportExclusive`、`runRemovalExclusive`、`runPlaybackPreparationExclusive` 与 `runExclusive`；所有入口最终获取同一把锁，且由 `AppContainer` 以应用级单例注入。不得为播放准备、移除或播放资源释放分别建锁；锁只覆盖短关键区，不覆盖整个播放期间。
+- **移除顺序：** `RemoveLocalAudioUseCase` 在 `runRemovalExclusive` 内依次：按 `audioId` 查询记录 → 调用播放资源释放契约（失败则停止并保留记录/授权）→ 检查并释放持久读取授权 → 删除数据库记录；数据库删除失败仍保持既有“不伪造成功、可重试”语义。
+- **后续播放准备接入：** 未来 `PrepareLocalAudioPlaybackUseCase` 必须在 `runPlaybackPreparationExclusive` 内按 `localAudioId` 查询记录、检查授权、取得有效 `contentUri` 并调用 `PlaybackController.prepare(PlaybackRequest(source = PlaybackSource.LocalAudio(...)))`，完成后立即释放锁；准备失败不得遗留错误当前曲目身份，不得新增 `LocalPlaybackRequest` 或强制 `ProviderId`。
+- **当前装配：** 尚无真实播放器，`AppContainer` 为移除用例注入无副作用的 `NoOpLocalAudioPlaybackResourceReleaser` 占位实现；后续由 `core-player` 的真实实现替换，仍共享同一协调器边界。
 
 ## 4. Compose 与 Version Catalog 配置
 
@@ -177,17 +185,18 @@ LocalAudioViewModel（导入/移除状态 + observeAudioFiles Flow）
         │        ├── UriPermissionGateway（core-adapters：AndroidUriPermissionGateway）
         │        └── AudioMetadataReader（core-adapters：AndroidAudioMetadataReader）
         └── RemoveLocalAudioUseCase ──┤  共享同一个 LocalAudioOperationCoordinator（单一 Mutex）
+                 ├── LocalAudioPlaybackResourceReleaser（释放匹配的当前播放资源；暂无播放器时为安全占位）
                  ├── LocalAudioRepository.getAudioFile / removeAudioFile（core-data）
-                 └── UriPermissionGateway（先释放读取授权，再删除资源登记）
+                 └── UriPermissionGateway（释放读取授权）
 ```
 
 - **SAF：** `OpenLocalAudioContract` 使用 `Intent.ACTION_OPEN_DOCUMENT` + `CATEGORY_OPENABLE`、`type="*/*"`、`EXTRA_MIME_TYPES`（audio/mpeg、mp4、aac、flac、x-flac、ogg、wav、x-wav、3gpp、webm）、`EXTRA_ALLOW_MULTIPLE=false`；`parseResult` 仅接受 `RESULT_OK` 且 `content://` 的单个结果并保留结果 Intent 原始 flags（取消/无效返回 null，不调用 ViewModel）。
 - **授权：** `AndroidUriPermissionGateway` 只检查/获取/释放 `FLAG_GRANT_READ_URI_PERMISSION`，不申请写入权限；`hasPersistedReadPermission` 返回 `DomainResult<Boolean>`，区分已持有（`Success(true)`）、未持有（`Success(false)`）与无法确认（`Failure`，通用错误不含 URI/原始异常）；释放已不存在的授权按幂等成功，检查失败时停止且不调用底层释放。`ImportLocalAudioUseCase` 校验 `content://`、读取授权 flag 与可持久化 flag 后才获取持久授权。
-- **并发一致性（LOCAL-AUDIO-IMPORT-01-R1）：** 新增 `LocalAudioOperationCoordinator`，由 `AppContainer` 以应用级单例装配并同时注入 `ImportLocalAudioUseCase` 与 `RemoveLocalAudioUseCase`。两个用例的完整关键区（按 contentUri/audioId 查询记录、检查/获取/释放持久授权、注册/删除记录）都在同一把共享互斥锁内执行，禁止用例各自创建独立互斥锁；选择全局单锁而非按 URI/audioId 细粒度锁，避免同一资源的导入与移除因锁键不同而交错。授权状态检查失败时：移除以通用错误停止并保留数据库记录，导入不假定授权不存在、不返回虚假成功。UI 层在导入进行时禁用移除、移除进行时禁用导入，并在 ViewModel 中以单一在途门闩拒绝同时提交，仅作辅助保护。
+- **并发一致性：** `AppContainer` 以应用级单例装配 `LocalAudioOperationCoordinator` 并注入 `ImportLocalAudioUseCase`、`RemoveLocalAudioUseCase` 及后续播放准备入口；两个用例的完整关键区（按 contentUri/audioId 查询记录、检查/获取/释放持久授权、播放资源释放、注册/删除记录）都在同一把共享互斥锁内执行，禁止用例各自创建独立互斥锁；选择全局单锁而非按 URI/audioId 细粒度锁，避免同一资源的导入与移除因锁键不同而交错。授权状态检查失败时：移除以通用错误停止并保留数据库记录，导入不假定授权不存在、不返回虚假成功。UI 层在导入进行时禁用移除、移除进行时禁用导入，并在 ViewModel 中以单一在途门闩拒绝同时提交，仅作辅助保护。
 - **去重：** 导入用例先按完整 `contentUri` 精确调用 `findAudioFileByContentUri`，已有记录且授权有效时直接复用；确认授权失效时重新取得授权并复用原记录，不新建资源。当前 Schema v2 **没有** `contentUri` 唯一索引，去重为应用层串行查询策略（不做内容哈希/文件复制、不升级 Schema）。
 - **回滚：** 取得持久授权后元数据读取/数据库注册失败（或协程取消）时尽力释放本次授权；取消场景在 `NonCancellable` 中清理后重新抛出 `CancellationException`；清理失败不覆盖原始失败/取消，不记录 URI 或异常内容。
 - **元数据：** `AndroidAudioMetadataReader` 通过 `ContentResolver.getType`、`OpenableColumns.DISPLAY_NAME` 与 `MediaMetadataRetriever` 读取 `displayName`、`mimeType`、`durationMs`、`titleFallback`；显示名缺失使用「未命名音频」，嵌入标题缺失使用显示名，时长缺失/非法为 null，MIME 无法识别为 null，明确非音频 MIME 拒绝导入；嵌入式标签读取失败容忍为 null；`MediaMetadataRetriever` 在所有路径释放；资源不可访问返回通用失败（不泄露 URI/名称/异常）。不持久化 artist/album/artwork。
-- **移除：** `RemoveLocalAudioUseCase` 在共享协调器内按 audioId 读取记录 → 检查授权状态（失败则保留记录并返回通用失败）→ 若持有授权则先释放（失败则保留记录并返回通用失败）→ 确认已不存在按幂等成功 → 调用 `removeAudioFile`；数据库删除失败时保留可重试状态（授权已释放，重试跳过释放直接删除）。仅移除资源登记并释放 MUSE ONE 的授权，不删除设备上的音频文件；关联收藏保留，`favorite_tracks.audioId` 由外键 `ON DELETE SET NULL` 置空。
+- **移除：** `RemoveLocalAudioUseCase` 在共享协调器内按 audioId 读取记录 → 调用 `LocalAudioPlaybackResourceReleaser.releaseCurrentLocalAudio(audioId)`（匹配当前播放资源则停止/清除/发布 IDLE；否则幂等；失败则保留记录与授权）→ 检查授权状态（失败则保留记录并返回通用失败）→ 若持有授权则先释放（失败则保留记录并返回通用失败）→ 确认已不存在按幂等成功 → 调用 `removeAudioFile`；数据库删除失败时保留可重试状态（授权已释放，重试跳过释放直接删除）。仅移除资源登记并释放 MUSE ONE 的授权，不删除设备上的音频文件；关联收藏保留，`favorite_tracks.audioId` 由外键 `ON DELETE SET NULL` 置空。
 - **UI 与装配：** 首页「本地音频库」入口 → `local_audio_library` 路由；`LocalAudioViewModel` 只依赖 `ImportLocalAudioUseCase`、`RemoveLocalAudioUseCase` 与 `LocalAudioRepository`，经 `LocalAudioViewModelFactory` 从 `AppContainer` 单例用例构造。页面包含「导入本地音频」按钮、「返回首页」、导入中/成功/失败提示、Loading/空态/列表/错误重试、标题兜底名/显示名/时长展示、移除确认对话框（取消不删除、确认调用移除）及移除状态提示；导入进行时禁用移除操作（含确认按钮），移除进行时禁用导入按钮，不提供播放或平台功能，不新增 Manifest 权限。
 
 ## 7. 本地收藏领域用例层（FAVORITES-USECASE-01）
@@ -293,7 +302,7 @@ AppContainer（app/di，应用依赖装配入口，接收 Context 并使用 appl
 ## 10. 测试结构
 
 - **JVM 单元测试**：
-  - `core-domain/src/test/kotlin`：领域模型校验、`DomainResult` 变换、基础用例逻辑、收藏模型/来源身份校验与隔离、收藏用例层（四个 UseCase 委托/错误透传/Flow 响应式）、平台接入状态与能力声明、播放状态观察契约、播放来源契约、本地音频导入/移除用例（授权 flags、回滚、幂等复用、并发、取消清理、删除顺序与失败重试）；
+  - `core-domain/src/test/kotlin`：领域模型校验、`DomainResult` 变换、基础用例逻辑、收藏模型/来源身份校验与隔离、收藏用例层（四个 UseCase 委托/错误透传/Flow 响应式）、平台接入状态与能力声明、播放状态观察契约、播放来源契约、本地音频导入/移除用例（授权 flags、回滚、幂等复用、并发、取消清理、删除顺序与失败重试）、本地音频播放准备/资源释放与移除共享协调边界（可控挂起点交错、幂等释放、非当前曲目隔离、等待锁取消、异常后释放锁）；
   - `core-data/src/test/kotlin`：Domain ↔ Entity Mapper（含 `localAudioId` ↔ `audioId` 映射）、来源身份列映射与跨 Provider/Local 隔离、`LocalAudioRepositoryImpl` 注册/查询/删除/Flow/异常映射/取消传播/`findAudioFileByContentUri`；
   - `core-adapters/src/test/kotlin`：本地音频导入规则（content URI、MIME、显示名/标题兜底、时长解析）、`AndroidUriPermissionGateway`（仅读取授权、幂等释放、失败映射）、`AndroidAudioMetadataReader`（元数据、不可访问错误通用化、非音频拒绝）与 `AndroidAudioMetadataSource` 会话释放；
   - `app/src/test/kotlin`：导航路由定义校验、`AppContainer` 延迟初始化、Repository/UseCase 实例复用与四个 UseCase 委托同一 Fake 仓库（轻量接线测试）、

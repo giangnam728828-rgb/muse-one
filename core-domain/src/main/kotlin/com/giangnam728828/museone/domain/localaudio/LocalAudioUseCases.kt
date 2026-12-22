@@ -1,5 +1,6 @@
 package com.giangnam728828.museone.domain.localaudio
 
+import com.giangnam728828.museone.domain.playback.LocalAudioPlaybackResourceReleaser
 import com.giangnam728828.museone.domain.repository.LocalAudioRepository
 import com.giangnam728828.museone.domain.result.DomainError
 import com.giangnam728828.museone.domain.result.DomainResult
@@ -55,39 +56,39 @@ class ImportLocalAudioUseCase(
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     suspend operator fun invoke(selection: LocalAudioSelection): DomainResult<LocalAudioFile> =
-        coordinator.runExclusive {
+        coordinator.runImportExclusive {
             val contentUri = selection.contentUri
             if (!isContentUri(contentUri)) {
-                return@runExclusive DomainResult.Failure(DomainError.InvalidInput("Invalid audio file selection"))
+                return@runImportExclusive DomainResult.Failure(DomainError.InvalidInput("Invalid audio file selection"))
             }
             if (!selection.hasReadGrant || !selection.isPersistable) {
-                return@runExclusive DomainResult.Failure(
+                return@runImportExclusive DomainResult.Failure(
                     DomainError.Unauthorized("Audio file selection is not persistable-readable"),
                 )
             }
 
             val existing = when (val lookup = localAudioRepository.findAudioFileByContentUri(contentUri)) {
-                is DomainResult.Failure -> return@runExclusive lookup
+                is DomainResult.Failure -> return@runImportExclusive lookup
                 is DomainResult.Success -> lookup.value
             }
 
             if (existing != null) {
                 val hasPermission = when (val checked = uriPermissionGateway.checkedReadPermission(contentUri)) {
-                    is DomainResult.Failure -> return@runExclusive checked
+                    is DomainResult.Failure -> return@runImportExclusive checked
                     is DomainResult.Success -> checked.value
                 }
                 if (hasPermission) {
-                    return@runExclusive DomainResult.Success(existing)
+                    return@runImportExclusive DomainResult.Success(existing)
                 }
                 // 已有记录但确认持久授权已失效：利用本次选择重新取得读取授权并复用原记录，不新建资源
-                return@runExclusive when (val taken = uriPermissionGateway.takePersistedReadPermission(contentUri)) {
+                return@runImportExclusive when (val taken = uriPermissionGateway.takePersistedReadPermission(contentUri)) {
                     is DomainResult.Failure -> taken
                     is DomainResult.Success -> DomainResult.Success(existing)
                 }
             }
 
             when (val taken = uriPermissionGateway.takePersistedReadPermission(contentUri)) {
-                is DomainResult.Failure -> return@runExclusive taken
+                is DomainResult.Failure -> return@runImportExclusive taken
                 is DomainResult.Success -> Unit
             }
 
@@ -95,7 +96,7 @@ class ImportLocalAudioUseCase(
                 val metadata = when (val read = audioMetadataReader.readMetadata(contentUri)) {
                     is DomainResult.Failure -> {
                         releasePermissionQuietly(contentUri)
-                        return@runExclusive read
+                        return@runImportExclusive read
                     }
 
                     is DomainResult.Success -> read.value
@@ -151,13 +152,17 @@ class ImportLocalAudioUseCase(
 /**
  * 从 MUSE ONE 本地音频库移除一项资源登记。
  *
- * 固定顺序：按 audioId 获取记录 → 若确认仍持有持久读取授权则先释放（授权已不存在按幂等成功处理）
- * → 释放成功后删除数据库记录。授权释放失败或授权状态检查失败时停止删除并保留记录以便重试；
- * 数据库删除失败时记录可能仍在但授权已释放，重试时因授权不存在仍可继续完成删除。
+ * 固定顺序（全部在 [LocalAudioOperationCoordinator.runRemovalExclusive] 共享资源锁内执行）：
+ * 1. 按 audioId 查询目标记录；
+ * 2. 通知 [LocalAudioPlaybackResourceReleaser] 释放匹配的当前播放资源（停止播放、清除媒体项、
+ *    发布 IDLE 状态；未播放该资源时幂等成功，不影响其他曲目；失败则停止移除并保留记录）；
+ * 3. 检查并释放持久读取授权（确认仍持有时先释放；确认不存在按幂等成功；检查或释放失败则停止
+ *    删除并保留记录以便重试）；
+ * 4. 释放成功后删除数据库记录；删除失败时保留既有语义，不伪造成功。
  *
- * 并发一致性：查询记录、授权检查/释放与数据库删除均在与 [ImportLocalAudioUseCase] 共享的
- * [LocalAudioOperationCoordinator] 互斥锁内执行，避免与导入操作交错导致
- * “数据库记录已删除但授权又被重新取得”等不一致状态。
+ * 并发一致性：查询记录、播放资源释放、授权检查/释放与数据库删除均在与
+ * [ImportLocalAudioUseCase] 及后续播放准备流程共享的 [LocalAudioOperationCoordinator] 内执行，
+ * 避免导入、播放准备与移除交错导致授权、播放资源身份与数据库记录不一致。
  *
  * 仅移除 MUSE ONE 的本地资源登记并释放读取授权，不删除设备上的实际音频文件；
  * 关联收藏记录保留，其 `audioId` 由数据库外键 `ON DELETE SET NULL` 置空。
@@ -165,6 +170,7 @@ class ImportLocalAudioUseCase(
 class RemoveLocalAudioUseCase(
     private val localAudioRepository: LocalAudioRepository,
     private val uriPermissionGateway: UriPermissionGateway,
+    private val playbackResourceReleaser: LocalAudioPlaybackResourceReleaser,
     private val coordinator: LocalAudioOperationCoordinator,
 ) {
     suspend operator fun invoke(audioId: String): DomainResult<Unit> {
@@ -172,29 +178,42 @@ class RemoveLocalAudioUseCase(
             return DomainResult.Failure(DomainError.InvalidInput("audioId must not be blank"))
         }
 
-        return coordinator.runExclusive {
+        return coordinator.runRemovalExclusive {
             val file = when (val found = localAudioRepository.getAudioFile(audioId)) {
-                is DomainResult.Failure -> return@runExclusive found
+                is DomainResult.Failure -> return@runRemovalExclusive found
                 is DomainResult.Success -> found.value
+            }
+
+            try {
+                when (val released = playbackResourceReleaser.releaseCurrentLocalAudio(audioId)) {
+                    is DomainResult.Failure -> return@runRemovalExclusive released
+                    is DomainResult.Success -> Unit
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                return@runRemovalExclusive DomainResult.Failure(
+                    DomainError.Unavailable("Unable to release audio playback resource"),
+                )
             }
 
             try {
                 val hasPermission = when (
                     val checked = uriPermissionGateway.checkedReadPermission(file.contentUri)
                 ) {
-                    is DomainResult.Failure -> return@runExclusive checked
+                    is DomainResult.Failure -> return@runRemovalExclusive checked
                     is DomainResult.Success -> checked.value
                 }
                 if (hasPermission) {
                     when (val released = uriPermissionGateway.releasePersistedReadPermission(file.contentUri)) {
-                        is DomainResult.Failure -> return@runExclusive released
+                        is DomainResult.Failure -> return@runRemovalExclusive released
                         is DomainResult.Success -> Unit
                     }
                 }
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (_: Throwable) {
-                return@runExclusive DomainResult.Failure(
+                return@runRemovalExclusive DomainResult.Failure(
                     DomainError.Unavailable("Unable to release audio read permission"),
                 )
             }

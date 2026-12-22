@@ -15,6 +15,7 @@ import com.giangnam728828.museone.domain.localaudio.ImportLocalAudioUseCase
 import com.giangnam728828.museone.domain.localaudio.LocalAudioOperationCoordinator
 import com.giangnam728828.museone.domain.localaudio.RemoveLocalAudioUseCase
 import com.giangnam728828.museone.domain.localaudio.UriPermissionGateway
+import com.giangnam728828.museone.domain.playback.LocalAudioPlaybackResourceReleaser
 import com.giangnam728828.museone.domain.repository.FavoriteRepository
 import com.giangnam728828.museone.domain.repository.LocalAudioRepository
 
@@ -27,7 +28,8 @@ import com.giangnam728828.museone.domain.repository.LocalAudioRepository
  * 共享收藏仓库实例的四个收藏用例（[AddFavoriteUseCase]、[RemoveFavoriteUseCase]、
  * [ObserveFavoritesUseCase]、[GetFavoriteUseCase]），以及单例的本地音频导入/移除用例
  * （[ImportLocalAudioUseCase] 与 [RemoveLocalAudioUseCase]）。两个本地音频用例必须注入
- * 同一个 [LocalAudioOperationCoordinator] 实例，以共享同一互斥锁串行化授权与数据库变更。
+ * 同一个 [LocalAudioOperationCoordinator] 实例，以共享同一互斥锁串行化授权与数据库变更；
+ * 移除用例同时注入 [LocalAudioPlaybackResourceReleaser]（当前为安全占位实现，后续由播放层替换）。
  *
  * 仅 app 层可见 Room / Android 适配器相关类型，不向 core-domain / core-ui 泄漏。
  */
@@ -46,6 +48,8 @@ class AppContainer private constructor(
         audioMetadataReaderLazy: Lazy<AudioMetadataReader>,
         localAudioOperationCoordinatorLazy: Lazy<LocalAudioOperationCoordinator> =
             lazy(LazyThreadSafetyMode.SYNCHRONIZED) { LocalAudioOperationCoordinator() },
+        localAudioPlaybackResourceReleaserLazy: Lazy<LocalAudioPlaybackResourceReleaser> =
+            lazy(LazyThreadSafetyMode.SYNCHRONIZED) { NoOpLocalAudioPlaybackResourceReleaser },
     ) : this(
         AppGraph(
             databaseLazy = databaseLazy,
@@ -54,6 +58,7 @@ class AppContainer private constructor(
             uriPermissionGatewayLazy = uriPermissionGatewayLazy,
             audioMetadataReaderLazy = audioMetadataReaderLazy,
             localAudioOperationCoordinatorLazy = localAudioOperationCoordinatorLazy,
+            localAudioPlaybackResourceReleaserLazy = localAudioPlaybackResourceReleaserLazy,
         ),
     )
 
@@ -89,6 +94,9 @@ class AppContainer private constructor(
     internal val localAudioOperationCoordinator: LocalAudioOperationCoordinator
         get() = graph.localAudioOperationCoordinatorLazy.value
 
+    internal val localAudioPlaybackResourceReleaser: LocalAudioPlaybackResourceReleaser
+        get() = graph.localAudioPlaybackResourceReleaserLazy.value
+
     internal val isDatabaseInitialized: Boolean
         get() = graph.databaseLazy.isInitialized()
 
@@ -119,6 +127,9 @@ class AppContainer private constructor(
     internal val isLocalAudioOperationCoordinatorInitialized: Boolean
         get() = graph.localAudioOperationCoordinatorLazy.isInitialized()
 
+    internal val isLocalAudioPlaybackResourceReleaserInitialized: Boolean
+        get() = graph.localAudioPlaybackResourceReleaserLazy.isInitialized()
+
     private class AppGraph(
         val databaseLazy: Lazy<MuseDatabase>,
         val favoriteRepositoryLazy: Lazy<FavoriteRepository>,
@@ -126,6 +137,7 @@ class AppContainer private constructor(
         val uriPermissionGatewayLazy: Lazy<UriPermissionGateway>,
         val audioMetadataReaderLazy: Lazy<AudioMetadataReader>,
         val localAudioOperationCoordinatorLazy: Lazy<LocalAudioOperationCoordinator>,
+        val localAudioPlaybackResourceReleaserLazy: Lazy<LocalAudioPlaybackResourceReleaser>,
     ) {
         val addFavoriteUseCaseLazy: Lazy<AddFavoriteUseCase> =
             lazy(LazyThreadSafetyMode.SYNCHRONIZED) { AddFavoriteUseCase(favoriteRepositoryLazy.value) }
@@ -154,6 +166,7 @@ class AppContainer private constructor(
                 RemoveLocalAudioUseCase(
                     localAudioRepository = localAudioRepositoryLazy.value,
                     uriPermissionGateway = uriPermissionGatewayLazy.value,
+                    playbackResourceReleaser = localAudioPlaybackResourceReleaserLazy.value,
                     coordinator = localAudioOperationCoordinatorLazy.value,
                 )
             }
@@ -179,6 +192,9 @@ class AppContainer private constructor(
             val localAudioOperationCoordinatorLazy = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
                 LocalAudioOperationCoordinator()
             }
+            val localAudioPlaybackResourceReleaserLazy = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+                NoOpLocalAudioPlaybackResourceReleaser
+            }
             return AppGraph(
                 databaseLazy = databaseLazy,
                 favoriteRepositoryLazy = favoriteRepositoryLazy,
@@ -186,6 +202,7 @@ class AppContainer private constructor(
                 uriPermissionGatewayLazy = uriPermissionGatewayLazy,
                 audioMetadataReaderLazy = audioMetadataReaderLazy,
                 localAudioOperationCoordinatorLazy = localAudioOperationCoordinatorLazy,
+                localAudioPlaybackResourceReleaserLazy = localAudioPlaybackResourceReleaserLazy,
             )
         }
     }

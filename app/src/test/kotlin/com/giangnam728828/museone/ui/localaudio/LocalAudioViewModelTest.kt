@@ -8,6 +8,7 @@ import com.giangnam728828.museone.domain.localaudio.LocalAudioOperationCoordinat
 import com.giangnam728828.museone.domain.localaudio.LocalAudioSelection
 import com.giangnam728828.museone.domain.localaudio.RemoveLocalAudioUseCase
 import com.giangnam728828.museone.domain.localaudio.UriPermissionGateway
+import com.giangnam728828.museone.domain.playback.LocalAudioPlaybackResourceReleaser
 import com.giangnam728828.museone.domain.repository.LocalAudioRepository
 import com.giangnam728828.museone.domain.result.DomainError
 import com.giangnam728828.museone.domain.result.DomainResult
@@ -85,7 +86,7 @@ class LocalAudioViewModelTest {
                 audioIdGenerator = { "audio-${++sequence}" },
                 clock = { 5_000L },
             ),
-            removeLocalAudioUseCase = RemoveLocalAudioUseCase(repository, gateway, coordinator),
+            removeLocalAudioUseCase = RemoveLocalAudioUseCase(repository, gateway, NoOpPlaybackResourceReleaser, coordinator),
             localAudioRepository = repository,
         )
     }
@@ -362,6 +363,12 @@ class LocalAudioViewModelTest {
         assertEquals(LocalAudioRemoveStatus.Idle, viewModel.uiState.value.removeStatus)
         assertEquals(1, repository.files.size)
         assertEquals(1, repository.registerCalls)
+    }
+
+    private object NoOpPlaybackResourceReleaser : LocalAudioPlaybackResourceReleaser() {
+        override suspend fun currentLocalAudioId(): String? = null
+
+        override suspend fun stopAndClearCurrentLocalAudio() = Unit
     }
 
     private class FakeLocalAudioRepository : LocalAudioRepository {
