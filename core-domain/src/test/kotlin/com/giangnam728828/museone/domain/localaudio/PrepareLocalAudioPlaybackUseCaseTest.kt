@@ -12,6 +12,7 @@ import com.giangnam728828.museone.domain.playback.StoppablePlaybackController
 import com.giangnam728828.museone.domain.repository.LocalAudioRepository
 import com.giangnam728828.museone.domain.result.DomainError
 import com.giangnam728828.museone.domain.result.DomainResult
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
@@ -26,6 +27,7 @@ import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -194,6 +196,59 @@ class PrepareLocalAudioPlaybackUseCaseTest {
     }
 
     // 13. 播放准备与移除共享锁
+    @Test
+    fun prepareCancellation_cleansTemporaryIdentityAndPropagatesCancellation() = runBlocking {
+        val h = harness(audioFile())
+        val prepareStarted = CompletableDeferred<Unit>()
+        val prepareGate = CompletableDeferred<Unit>()
+        h.controller.prepareStarted = prepareStarted
+        h.controller.prepareGate = prepareGate
+
+        val preparing = async { h.useCase("audio-1") }
+        prepareStarted.await()
+        assertEquals("audio-1", h.controller.currentLocalAudioIdValue)
+
+        preparing.cancel()
+        val thrown = runCatching { preparing.await() }.exceptionOrNull()
+        assertTrue("Expected CancellationException but was $thrown", thrown is CancellationException)
+
+        assertTrue("Cleanup must actually run", h.controller.releaseMatchCalls > 0)
+        assertNull(h.controller.currentLocalAudioIdValue)
+        assertEquals(PlaybackStatus.IDLE, h.controller.snapshot.status)
+        assertTrue(h.repository.removeCalls.isEmpty())
+
+        // 共享协调锁在取消清理后已释放：后续移除可正常继续。
+        assertEquals(DomainResult.Success(Unit), h.removeUseCase()("audio-1"))
+        assertTrue(h.repository.removeCalls.contains("audio-1"))
+    }
+
+    @Test
+    fun prepareCancellation_doesNotStopOtherTrackAndKeepsItsIdentity() = runBlocking {
+        val h = harness(audioFile(), audioFile("audio-2", "content://muse.test/audio/2"))
+        val prepareStarted = CompletableDeferred<Unit>()
+        val prepareGate = CompletableDeferred<Unit>()
+        h.controller.prepareStarted = prepareStarted
+        h.controller.prepareGate = prepareGate
+
+        val preparing = async { h.useCase("audio-1") }
+        prepareStarted.await()
+        assertEquals("audio-1", h.controller.currentLocalAudioIdValue)
+
+        // 模拟准备过程中播放器已切换到其他曲目。
+        h.controller.setPlaying("audio-2")
+        val stopCallsBefore = h.controller.stopCalls
+
+        preparing.cancel()
+        val thrown = runCatching { preparing.await() }.exceptionOrNull()
+        assertTrue(thrown is CancellationException)
+
+        assertTrue("Cleanup entry must still be invoked", h.controller.releaseMatchCalls > 0)
+        assertEquals("audio-2", h.controller.currentLocalAudioIdValue)
+        assertEquals(stopCallsBefore, h.controller.stopCalls)
+        assertEquals(PlaybackStatus.PLAYING, h.controller.snapshot.status)
+        assertEquals("audio-2", h.controller.snapshot.currentTrackId)
+    }
+
     @Test
     fun playbackPreparationHoldingLock_blocksRemovalFromEnteringCriticalSection() = runBlocking {
         val h = harness(audioFile())
@@ -504,6 +559,16 @@ class PrepareLocalAudioPlaybackUseCaseTest {
                     is PlaybackSource.Provider -> source.providerTrackId
                 }
                 requests += request
+                if (request.source is PlaybackSource.LocalAudio) {
+                    // 模拟真实播放器：进入准备阶段即建立临时身份，并在可控挂起点等待结果。
+                    currentLocalAudioIdValue = request.source.localAudioId
+                    snapshotFlow.value = PlaybackSnapshot(
+                        status = PlaybackStatus.PREPARING,
+                        currentTrackId = request.source.localAudioId,
+                        positionMs = request.startPositionMs,
+                        durationMs = request.track.durationMs,
+                    )
+                }
                 prepareStarted?.complete(Unit)
                 prepareGate?.await()
                 prepareThrows?.let { throw it }

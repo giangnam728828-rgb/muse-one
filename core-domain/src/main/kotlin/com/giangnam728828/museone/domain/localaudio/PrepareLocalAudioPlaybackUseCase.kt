@@ -9,6 +9,8 @@ import com.giangnam728828.museone.domain.repository.LocalAudioRepository
 import com.giangnam728828.museone.domain.result.DomainError
 import com.giangnam728828.museone.domain.result.DomainResult
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 
 private val LOCAL_PLAYBACK_PERMISSION_CHECK_FAILURE =
     DomainError.Unavailable("Unable to check audio read permission")
@@ -105,10 +107,15 @@ class PrepareLocalAudioPlaybackUseCase(
                 }
             }
         } catch (cancellation: CancellationException) {
-            try {
-                playbackResourceReleaser.releaseCurrentLocalAudio(file.audioId)
-            } catch (_: Throwable) {
-                // 清理失败不覆盖取消语义
+            // 调用协程已取消，播放器内部 Mutex 获取可能被取消；在 NonCancellable 中按 localAudioId
+            // 精确清理本次准备引入的临时身份，不误停可能已切换到的其他曲目。
+            // 清理失败不得覆盖原始取消异常，清理完成后重新抛出同一取消异常。
+            withContext(NonCancellable) {
+                try {
+                    playbackResourceReleaser.releaseCurrentLocalAudio(file.audioId)
+                } catch (_: Throwable) {
+                    // 尽力清理，不覆盖取消语义
+                }
             }
             throw cancellation
         } catch (_: Throwable) {

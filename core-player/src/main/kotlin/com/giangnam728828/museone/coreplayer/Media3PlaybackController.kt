@@ -68,6 +68,7 @@ class Media3PlaybackController internal constructor(
 
     private val _snapshot = MutableStateFlow(PlaybackSnapshot())
     private val commandMutex = Mutex()
+    private val errorRetention = PlaybackErrorRetention()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val observerCount = AtomicInteger(0)
 
@@ -143,6 +144,7 @@ class Media3PlaybackController internal constructor(
                 }
 
                 clearCurrentLocked(publishIdle = false)
+                errorRetention.onNewPreparation()
                 currentLocalAudioId = localSource.localAudioId
                 currentTrackId = request.track.id
                 hasStartedPlayback = false
@@ -168,6 +170,7 @@ class Media3PlaybackController internal constructor(
                 when (awaited) {
                     is DomainResult.Failure -> {
                         clearCurrentLocked(publishIdle = false)
+                        errorRetention.onPrepareFailure()
                         _snapshot.value = PlaybackSnapshot(
                             status = PlaybackStatus.ERROR,
                             currentTrackId = null,
@@ -190,9 +193,25 @@ class Media3PlaybackController internal constructor(
         withContext(Dispatchers.Main.immediate) {
             ensureActive()
             if (player.mediaItemCount == 0) return@withContext
+            val replayFromStart = PlaybackRecoveryPolicy.shouldReplayFromStart(_snapshot.value.status)
+            if (replayFromStart) {
+                // ENDED 后直接 play 会残留结束态展示；先回到默认位置再播放。
+                player.seekTo(PlaybackRecoveryPolicy.replayPositionMs())
+                hasStartedPlayback = false
+            }
             hasStartedPlayback = true
             player.play()
-            publishFromPlayer()
+            if (replayFromStart) {
+                val duration = player.duration
+                _snapshot.value = PlaybackSnapshot(
+                    status = PlaybackStatus.PLAYING,
+                    currentTrackId = currentTrackId,
+                    positionMs = PlaybackRecoveryPolicy.replayPositionMs(),
+                    durationMs = duration.takeIf { it != C.TIME_UNSET && it >= 0L },
+                )
+            } else {
+                publishFromPlayer()
+            }
         }
     }
 
@@ -255,7 +274,7 @@ class Media3PlaybackController internal constructor(
         commandMutex.withLock {
             withContext(Dispatchers.Main.immediate) {
                 ensureActive()
-                if (currentLocalAudioId == localAudioId) {
+                if (currentLocalAudioId == localAudioId || errorRetention.matches(localAudioId)) {
                     clearCurrentLocked(publishIdle = true)
                 }
             }
@@ -293,6 +312,7 @@ class Media3PlaybackController internal constructor(
         currentLocalAudioId = null
         currentTrackId = null
         hasStartedPlayback = false
+        errorRetention.onCleared()
         if (publishIdle) {
             _snapshot.value = PlaybackSnapshot()
         }
@@ -320,7 +340,9 @@ class Media3PlaybackController internal constructor(
     }
 
     private fun publishPlaybackError() {
-        currentLocalAudioId = null
+        // 运行时错误时 MediaItem 可能仍在播放器队列中；保留内部 localAudioId 供原子释放匹配，
+        // 对外快照不暴露当前曲目身份，也不发布 READY/PLAYING。
+        errorRetention.onRuntimeError(currentLocalAudioId)
         currentTrackId = null
         hasStartedPlayback = false
         _snapshot.value = PlaybackSnapshot(status = PlaybackStatus.ERROR)
