@@ -11,4 +11,4 @@
 
 ## 当前状态
 
-规划阶段：已迁移至 Version Catalog 并依赖 `core-domain`，不含任何真实播放实现。
+规划阶段：已迁移至 Version Catalog 并依赖 `core-domain`，不含任何真实播放实现。`core-domain` 已定义 `LocalAudioPlaybackResourceReleaser` 契约；后续 Media3 实现必须按契约仅释放匹配 `localAudioId` 的当前播放资源、发布 IDLE 快照且不影响其他曲目，并与导入/移除/播放准备共享同一 `LocalAudioOperationCoordinator` 边界。

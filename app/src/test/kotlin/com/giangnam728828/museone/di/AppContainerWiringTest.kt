@@ -52,6 +52,7 @@ class AppContainerWiringTest {
         assertFalse(container.isImportLocalAudioUseCaseInitialized)
         assertFalse(container.isRemoveLocalAudioUseCaseInitialized)
         assertFalse(container.isLocalAudioOperationCoordinatorInitialized)
+        assertFalse(container.isLocalAudioPlaybackResourceReleaserInitialized)
         assertFalse(databaseLazy.isInitialized())
         assertFalse(repositoryLazy.isInitialized())
     }
@@ -72,6 +73,7 @@ class AppContainerWiringTest {
         assertFalse(container.isImportLocalAudioUseCaseInitialized)
         assertFalse(container.isRemoveLocalAudioUseCaseInitialized)
         assertFalse(container.isLocalAudioOperationCoordinatorInitialized)
+        assertFalse(container.isLocalAudioPlaybackResourceReleaserInitialized)
         assertFalse(container.isDatabaseInitialized)
     }
 
@@ -211,11 +213,13 @@ class AppContainerWiringTest {
         assertFalse(container.isImportLocalAudioUseCaseInitialized)
         assertFalse(container.isRemoveLocalAudioUseCaseInitialized)
         assertFalse(container.isLocalAudioOperationCoordinatorInitialized)
+        assertFalse(container.isLocalAudioPlaybackResourceReleaserInitialized)
         assertFalse(container.isLocalAudioRepositoryInitialized)
 
         val importUseCase = container.importLocalAudioUseCase
         assertTrue(container.isImportLocalAudioUseCaseInitialized)
         assertTrue(container.isLocalAudioOperationCoordinatorInitialized)
+        assertFalse(container.isLocalAudioPlaybackResourceReleaserInitialized)
         assertFalse(container.isRemoveLocalAudioUseCaseInitialized)
         assertTrue(container.isLocalAudioRepositoryInitialized)
         val coordinator = container.localAudioOperationCoordinator
@@ -223,7 +227,9 @@ class AppContainerWiringTest {
 
         val removeUseCase = container.removeLocalAudioUseCase
         assertTrue(container.isRemoveLocalAudioUseCaseInitialized)
+        assertTrue(container.isLocalAudioPlaybackResourceReleaserInitialized)
         assertSame(coordinator, container.localAudioOperationCoordinator)
+        assertSame(container.localAudioPlaybackResourceReleaser, container.localAudioPlaybackResourceReleaser)
         assertSame(removeUseCase, container.removeLocalAudioUseCase)
         assertSame(localAudioRepositoryLazy.value, container.localAudioRepository)
         assertEquals(1, localAudioRepositoryCreations)

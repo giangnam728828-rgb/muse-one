@@ -1,5 +1,6 @@
 package com.giangnam728828.museone.domain.localaudio
 
+import com.giangnam728828.museone.domain.playback.LocalAudioPlaybackResourceReleaser
 import com.giangnam728828.museone.domain.repository.LocalAudioRepository
 import com.giangnam728828.museone.domain.result.DomainError
 import com.giangnam728828.museone.domain.result.DomainResult
@@ -382,7 +383,7 @@ class LocalAudioImportUseCasesTest {
         val existing = audioFile("audio-1")
         val repository = FakeLocalAudioRepository(timeline).apply { files[existing.audioId] = existing }
         val gateway = FakeUriPermissionGateway(timeline).apply { held += existing.contentUri }
-        val useCase = RemoveLocalAudioUseCase(repository, gateway, LocalAudioOperationCoordinator())
+        val useCase = RemoveLocalAudioUseCase(repository, gateway, NoOpPlaybackResourceReleaser, LocalAudioOperationCoordinator())
 
         val result = useCase("audio-1")
 
@@ -404,7 +405,7 @@ class LocalAudioImportUseCasesTest {
             held += existing.contentUri
             releaseFailure = DomainError.Unavailable("Unable to release audio read permission")
         }
-        val useCase = RemoveLocalAudioUseCase(repository, gateway, LocalAudioOperationCoordinator())
+        val useCase = RemoveLocalAudioUseCase(repository, gateway, NoOpPlaybackResourceReleaser, LocalAudioOperationCoordinator())
 
         val result = useCase("audio-1")
 
@@ -420,7 +421,7 @@ class LocalAudioImportUseCasesTest {
         val existing = audioFile("audio-1")
         val repository = FakeLocalAudioRepository(timeline).apply { files[existing.audioId] = existing }
         val gateway = FakeUriPermissionGateway(timeline)
-        val useCase = RemoveLocalAudioUseCase(repository, gateway, LocalAudioOperationCoordinator())
+        val useCase = RemoveLocalAudioUseCase(repository, gateway, NoOpPlaybackResourceReleaser, LocalAudioOperationCoordinator())
 
         val result = useCase("audio-1")
 
@@ -439,7 +440,7 @@ class LocalAudioImportUseCasesTest {
             removeFailure = DomainError.Unavailable("Local audio storage unavailable")
         }
         val gateway = FakeUriPermissionGateway(timeline).apply { held += existing.contentUri }
-        val useCase = RemoveLocalAudioUseCase(repository, gateway, LocalAudioOperationCoordinator())
+        val useCase = RemoveLocalAudioUseCase(repository, gateway, NoOpPlaybackResourceReleaser, LocalAudioOperationCoordinator())
 
         val first = useCase("audio-1")
         assertTrue(first is DomainResult.Failure)
@@ -465,7 +466,7 @@ class LocalAudioImportUseCasesTest {
             held += existing.contentUri
             releaseThrows = IllegalStateException("raw platform error containing $contentUri")
         }
-        val useCase = RemoveLocalAudioUseCase(repository, gateway, LocalAudioOperationCoordinator())
+        val useCase = RemoveLocalAudioUseCase(repository, gateway, NoOpPlaybackResourceReleaser, LocalAudioOperationCoordinator())
 
         val result = useCase("audio-1")
 
@@ -482,7 +483,7 @@ class LocalAudioImportUseCasesTest {
         val timeline = mutableListOf<String>()
         val repository = FakeLocalAudioRepository(timeline)
         val gateway = FakeUriPermissionGateway(timeline)
-        val useCase = RemoveLocalAudioUseCase(repository, gateway, LocalAudioOperationCoordinator())
+        val useCase = RemoveLocalAudioUseCase(repository, gateway, NoOpPlaybackResourceReleaser, LocalAudioOperationCoordinator())
 
         val blank = useCase("  ")
         assertTrue(blank is DomainResult.Failure)
@@ -520,7 +521,7 @@ class LocalAudioImportUseCasesTest {
             coordinator = coordinator,
             audioIdGenerator = { "audio-restored" },
         )
-        val removeUseCase = RemoveLocalAudioUseCase(repository, gateway, coordinator)
+        val removeUseCase = RemoveLocalAudioUseCase(repository, gateway, NoOpPlaybackResourceReleaser, coordinator)
 
         val removeDeferred = async { removeUseCase(existing.audioId) }
         removeStarted.await()
@@ -585,7 +586,7 @@ class LocalAudioImportUseCasesTest {
             coordinator = coordinator,
             audioIdGenerator = { "audio-new" },
         )
-        val removeUseCase = RemoveLocalAudioUseCase(repository, gateway, coordinator)
+        val removeUseCase = RemoveLocalAudioUseCase(repository, gateway, NoOpPlaybackResourceReleaser, coordinator)
 
         val importDeferred = async { importUseCase(validSelection) }
         readerStarted.await()
@@ -630,7 +631,7 @@ class LocalAudioImportUseCasesTest {
             held += existing.contentUri
             hasFailure = DomainError.Unavailable("raw check failure with ${existing.contentUri}")
         }
-        val useCase = RemoveLocalAudioUseCase(repository, gateway, LocalAudioOperationCoordinator())
+        val useCase = RemoveLocalAudioUseCase(repository, gateway, NoOpPlaybackResourceReleaser, LocalAudioOperationCoordinator())
 
         val result = useCase("audio-1")
 
@@ -655,7 +656,7 @@ class LocalAudioImportUseCasesTest {
             held += existing.contentUri
             hasThrows = IllegalStateException("raw platform exception with ${existing.contentUri}")
         }
-        val useCase = RemoveLocalAudioUseCase(repository, gateway, LocalAudioOperationCoordinator())
+        val useCase = RemoveLocalAudioUseCase(repository, gateway, NoOpPlaybackResourceReleaser, LocalAudioOperationCoordinator())
 
         val result = useCase("audio-1")
 
@@ -712,6 +713,12 @@ class LocalAudioImportUseCasesTest {
         titleFallback = "Track $audioId",
         importedAtEpochMs = 100L,
     )
+
+    private object NoOpPlaybackResourceReleaser : LocalAudioPlaybackResourceReleaser() {
+        override suspend fun currentLocalAudioId(): String? = null
+
+        override suspend fun stopAndClearCurrentLocalAudio() = Unit
+    }
 
     private class FakeLocalAudioRepository(
         private val timeline: MutableList<String> = mutableListOf(),
