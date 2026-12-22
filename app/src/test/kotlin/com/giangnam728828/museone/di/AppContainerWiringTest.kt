@@ -4,7 +4,13 @@ import com.giangnam728828.museone.coredata.local.MuseDatabase
 import com.giangnam728828.museone.domain.favorite.FavoriteSource
 import com.giangnam728828.museone.domain.favorite.FavoriteTrack
 import com.giangnam728828.museone.domain.favorite.FavoriteTrackDraft
+import com.giangnam728828.museone.domain.localaudio.AudioMetadataReader
+import com.giangnam728828.museone.domain.localaudio.LocalAudioFile
+import com.giangnam728828.museone.domain.localaudio.LocalAudioMetadata
+import com.giangnam728828.museone.domain.localaudio.LocalAudioOperationCoordinator
+import com.giangnam728828.museone.domain.localaudio.UriPermissionGateway
 import com.giangnam728828.museone.domain.repository.FavoriteRepository
+import com.giangnam728828.museone.domain.repository.LocalAudioRepository
 import com.giangnam728828.museone.domain.result.DomainError
 import com.giangnam728828.museone.domain.result.DomainResult
 import kotlinx.coroutines.flow.Flow
@@ -38,11 +44,14 @@ class AppContainerWiringTest {
         val databaseLazy = UninitializedDatabaseLazy()
         val repositoryLazy = lazy { FakeFavoriteRepository() }
 
-        val container = AppContainer(databaseLazy, repositoryLazy)
+        val container = createContainer(databaseLazy, repositoryLazy)
 
         assertFalse(container.isDatabaseInitialized)
         assertFalse(container.isFavoriteRepositoryInitialized)
         assertFalse(container.isLocalAudioRepositoryInitialized)
+        assertFalse(container.isImportLocalAudioUseCaseInitialized)
+        assertFalse(container.isRemoveLocalAudioUseCaseInitialized)
+        assertFalse(container.isLocalAudioOperationCoordinatorInitialized)
         assertFalse(databaseLazy.isInitialized())
         assertFalse(repositoryLazy.isInitialized())
     }
@@ -52,7 +61,7 @@ class AppContainerWiringTest {
         val databaseLazy = UninitializedDatabaseLazy()
         val repositoryLazy = lazy { FakeFavoriteRepository() }
 
-        val container = AppContainer(databaseLazy, repositoryLazy)
+        val container = createContainer(databaseLazy, repositoryLazy)
 
         assertFalse(container.isAddFavoriteUseCaseInitialized)
         assertFalse(container.isRemoveFavoriteUseCaseInitialized)
@@ -60,6 +69,9 @@ class AppContainerWiringTest {
         assertFalse(container.isGetFavoriteUseCaseInitialized)
         assertFalse(container.isFavoriteRepositoryInitialized)
         assertFalse(container.isLocalAudioRepositoryInitialized)
+        assertFalse(container.isImportLocalAudioUseCaseInitialized)
+        assertFalse(container.isRemoveLocalAudioUseCaseInitialized)
+        assertFalse(container.isLocalAudioOperationCoordinatorInitialized)
         assertFalse(container.isDatabaseInitialized)
     }
 
@@ -69,7 +81,7 @@ class AppContainerWiringTest {
         val expected = FakeFavoriteRepository()
         val repositoryLazy = lazy { expected }
 
-        val container = AppContainer(databaseLazy, repositoryLazy)
+        val container = createContainer(databaseLazy, repositoryLazy)
 
         val first = container.favoriteRepository
         val second = container.favoriteRepository
@@ -85,7 +97,7 @@ class AppContainerWiringTest {
     fun firstUseCaseAccess_lazilyInitializesOnlyRequestedUseCase() {
         val databaseLazy = UninitializedDatabaseLazy()
         val repositoryLazy = lazy { FakeFavoriteRepository() }
-        val container = AppContainer(databaseLazy, repositoryLazy)
+        val container = createContainer(databaseLazy, repositoryLazy)
 
         val addUseCase = container.addFavoriteUseCase
 
@@ -102,7 +114,7 @@ class AppContainerWiringTest {
     @Test
     fun repeatedUseCaseAccess_returnsSameInstances() {
         val repositoryLazy = lazy { FakeFavoriteRepository() }
-        val container = AppContainer(UninitializedDatabaseLazy(), repositoryLazy)
+        val container = createContainer(UninitializedDatabaseLazy(), repositoryLazy)
 
         val add = container.addFavoriteUseCase
         val remove = container.removeFavoriteUseCase
@@ -126,7 +138,7 @@ class AppContainerWiringTest {
             repositoryCreations += 1
             FakeFavoriteRepository()
         }
-        val container = AppContainer(UninitializedDatabaseLazy(), repositoryLazy)
+        val container = createContainer(UninitializedDatabaseLazy(), repositoryLazy)
 
         repeat(3) {
             container.addFavoriteUseCase
@@ -149,7 +161,7 @@ class AppContainerWiringTest {
             observeResult = DomainResult.Success(listOf(savedTrack))
         }
         val repositoryLazy = lazy { repository }
-        val container = AppContainer(UninitializedDatabaseLazy(), repositoryLazy)
+        val container = createContainer(UninitializedDatabaseLazy(), repositoryLazy)
 
         val addResult = container.addFavoriteUseCase(draft)
         val removeResult = container.removeFavoriteUseCase(7L)
@@ -172,7 +184,7 @@ class AppContainerWiringTest {
     fun useCaseAccess_doesNotTouchDatabaseWhenRepositoryIsProvidedLazily() {
         val databaseLazy = UninitializedDatabaseLazy()
         val repositoryLazy = lazy { FakeFavoriteRepository() }
-        val container = AppContainer(databaseLazy, repositoryLazy)
+        val container = createContainer(databaseLazy, repositoryLazy)
 
         container.addFavoriteUseCase
         container.removeFavoriteUseCase
@@ -181,6 +193,101 @@ class AppContainerWiringTest {
 
         assertFalse(container.isDatabaseInitialized)
         assertFalse(databaseLazy.isInitialized())
+    }
+
+    @Test
+    fun localAudioUseCases_areLazyAndShareSingleLocalAudioRepository() {
+        var localAudioRepositoryCreations = 0
+        val localAudioRepositoryLazy = lazy {
+            localAudioRepositoryCreations += 1
+            FakeLocalAudioRepository()
+        }
+        val container = createContainer(
+            databaseLazy = UninitializedDatabaseLazy(),
+            repositoryLazy = lazy { FakeFavoriteRepository() },
+            localAudioRepositoryLazy = localAudioRepositoryLazy,
+        )
+
+        assertFalse(container.isImportLocalAudioUseCaseInitialized)
+        assertFalse(container.isRemoveLocalAudioUseCaseInitialized)
+        assertFalse(container.isLocalAudioOperationCoordinatorInitialized)
+        assertFalse(container.isLocalAudioRepositoryInitialized)
+
+        val importUseCase = container.importLocalAudioUseCase
+        assertTrue(container.isImportLocalAudioUseCaseInitialized)
+        assertTrue(container.isLocalAudioOperationCoordinatorInitialized)
+        assertFalse(container.isRemoveLocalAudioUseCaseInitialized)
+        assertTrue(container.isLocalAudioRepositoryInitialized)
+        val coordinator = container.localAudioOperationCoordinator
+        assertSame(importUseCase, container.importLocalAudioUseCase)
+
+        val removeUseCase = container.removeLocalAudioUseCase
+        assertTrue(container.isRemoveLocalAudioUseCaseInitialized)
+        assertSame(coordinator, container.localAudioOperationCoordinator)
+        assertSame(removeUseCase, container.removeLocalAudioUseCase)
+        assertSame(localAudioRepositoryLazy.value, container.localAudioRepository)
+        assertEquals(1, localAudioRepositoryCreations)
+        assertFalse(container.isDatabaseInitialized)
+        assertFalse(container.isFavoriteRepositoryInitialized)
+    }
+
+    private fun createContainer(
+        databaseLazy: Lazy<MuseDatabase>,
+        repositoryLazy: Lazy<FavoriteRepository>,
+        localAudioRepositoryLazy: Lazy<LocalAudioRepository> = lazy { FakeLocalAudioRepository() },
+    ): AppContainer {
+        return AppContainer(
+            databaseLazy = databaseLazy,
+            favoriteRepositoryLazy = repositoryLazy,
+            localAudioRepositoryLazy = localAudioRepositoryLazy,
+            uriPermissionGatewayLazy = lazy { NoopUriPermissionGateway },
+            audioMetadataReaderLazy = lazy { NoopAudioMetadataReader },
+            localAudioOperationCoordinatorLazy =
+                lazy(LazyThreadSafetyMode.SYNCHRONIZED) { LocalAudioOperationCoordinator() },
+        )
+    }
+
+    private object NoopUriPermissionGateway : UriPermissionGateway {
+        override fun hasPersistedReadPermission(contentUri: String): DomainResult<Boolean> =
+            DomainResult.Success(false)
+
+        override fun takePersistedReadPermission(contentUri: String): DomainResult<Unit> =
+            DomainResult.Success(Unit)
+
+        override fun releasePersistedReadPermission(contentUri: String): DomainResult<Unit> =
+            DomainResult.Success(Unit)
+    }
+
+    private object NoopAudioMetadataReader : AudioMetadataReader {
+        override suspend fun readMetadata(contentUri: String): DomainResult<LocalAudioMetadata> =
+            DomainResult.Failure(DomainError.Unavailable("Not used in wiring test"))
+    }
+
+    private class FakeLocalAudioRepository : LocalAudioRepository {
+        private val files = mutableListOf<LocalAudioFile>()
+
+        override suspend fun registerAudioFile(audioFile: LocalAudioFile): DomainResult<LocalAudioFile> {
+            files += audioFile
+            return DomainResult.Success(audioFile)
+        }
+
+        override suspend fun getAudioFile(audioId: String): DomainResult<LocalAudioFile> =
+            files.firstOrNull { it.audioId == audioId }
+                ?.let { DomainResult.Success(it) }
+                ?: DomainResult.Failure(DomainError.NotFound("Audio file not found"))
+
+        override suspend fun findAudioFileByContentUri(contentUri: String): DomainResult<LocalAudioFile?> =
+            DomainResult.Success(files.firstOrNull { it.contentUri == contentUri })
+
+        override fun observeAudioFiles(): Flow<DomainResult<List<LocalAudioFile>>> =
+            flowOf(DomainResult.Success(files.toList()))
+
+        override suspend fun removeAudioFile(audioId: String): DomainResult<Unit> =
+            if (files.removeAll { it.audioId == audioId }) {
+                DomainResult.Success(Unit)
+            } else {
+                DomainResult.Failure(DomainError.NotFound("Audio file not found"))
+            }
     }
 
     private class UninitializedDatabaseLazy : Lazy<MuseDatabase> {

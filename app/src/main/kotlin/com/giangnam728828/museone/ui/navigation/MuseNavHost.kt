@@ -17,6 +17,9 @@ import com.giangnam728828.museone.ui.favorites.LocalTrackEntryRoute
 import com.giangnam728828.museone.ui.favorites.LocalTrackEntryViewModel
 import com.giangnam728828.museone.ui.favorites.LocalTrackEntryViewModelFactory
 import com.giangnam728828.museone.ui.home.HomeScreen
+import com.giangnam728828.museone.ui.localaudio.LocalAudioRoute
+import com.giangnam728828.museone.ui.localaudio.LocalAudioViewModel
+import com.giangnam728828.museone.ui.localaudio.LocalAudioViewModelFactory
 import com.giangnam728828.museone.ui.reserved.ReservedScreen
 
 @Composable
@@ -32,6 +35,7 @@ fun MuseNavHost(
         composable(MuseDestination.ROUTE_HOME) {
             HomeScreen(
                 onOpenFavorites = { navController.navigate(MuseDestination.ROUTE_FAVORITES) },
+                onOpenLocalAudio = { navController.navigate(MuseDestination.ROUTE_LOCAL_AUDIO_LIBRARY) },
                 onOpenReserved = { navController.navigate(MuseDestination.ROUTE_RESERVED) },
             )
         }
@@ -65,6 +69,22 @@ fun MuseNavHost(
                 viewModel = entryViewModel,
                 onBack = { navController.popBackStack() },
                 onSaved = { navController.popBackStack() },
+            )
+        }
+        composable(MuseDestination.ROUTE_LOCAL_AUDIO_LIBRARY) {
+            val application = LocalContext.current.applicationContext as MuseOneApplication
+            val container = application.container
+            val factory = remember(container) {
+                LocalAudioViewModelFactory(
+                    importLocalAudioUseCase = container.importLocalAudioUseCase,
+                    removeLocalAudioUseCase = container.removeLocalAudioUseCase,
+                    localAudioRepository = container.localAudioRepository,
+                )
+            }
+            val localAudioViewModel: LocalAudioViewModel = viewModel(factory = factory)
+            LocalAudioRoute(
+                viewModel = localAudioViewModel,
+                onBack = { navController.popBackStack() },
             )
         }
         composable(MuseDestination.ROUTE_RESERVED) {

@@ -6,13 +6,14 @@
 - `MuseOneApplication`：`Application` 生命周期入口与应用级容器持有者；
 - `AppContainer`（`di/`）：统一应用依赖装配入口，提供 `MuseDatabase`、`FavoriteRepository` 与四个收藏 UseCase（`AddFavoriteUseCase`、`RemoveFavoriteUseCase`、`ObserveFavoritesUseCase`、`GetFavoriteUseCase`）；
 - `ui/favorites/`：本地收藏 Presentation 层（`FavoritesViewModel`、`FavoritesUiState`、`FavoritesEvent`、`FavoritesViewModelFactory`、`FavoritesScreen`）与手动录入（`LocalTrackEntryViewModel`、`LocalTrackEntryUiState`、`LocalTrackEntryEvent`、`LocalTrackEntryViewModelFactory`、`LocalTrackEntryScreen`、`LocalTrackFormValidator`）；
+- `ui/localaudio/`：本地音频库 Presentation 层（`LocalAudioViewModel`、`LocalAudioUiState`、`LocalAudioViewModelFactory`、`LocalAudioScreen`/`LocalAudioRoute`）与 SAF 文件选择契约 `OpenLocalAudioContract`；
 - Compose 根组合 `MuseOneApp`、Navigation Compose 导航 `MuseNavHost`；
 - 首页 `HomeScreen` 与预留扩展页 `ReservedScreen`；
 - 依赖装配：连接 `core-ui`、`core-domain` 与各实现模块。
 
 ## 当前状态
 
-已完成应用启动入口、Compose 主题装配、Navigation Compose 导航框架与基础首页，并将本地收藏 `FavoriteRepositoryImpl`、`MuseDatabase` 以及四个收藏领域 UseCase 接入应用级 `AppContainer`。已实现本地收藏页面（首页「查看本地收藏」入口 → Loading/空态/列表/错误重试/删除/返回首页）与手动录入本地曲目页面（收藏页「手动录入」入口，填写标题/艺人/可选专辑/时长/封面 URI 后保存到本机）。仅访问本机 Room 数据库，不包含平台同步、平台搜索、播放功能或 ViewModel 之外的业务模块，不声明任何功能权限（网络/存储/麦克风/位置等）。
+已完成应用启动入口、Compose 主题装配、Navigation Compose 导航框架与基础首页，并将本地收藏 `FavoriteRepositoryImpl`、`MuseDatabase` 以及四个收藏领域 UseCase 接入应用级 `AppContainer`。已实现本地收藏页面（首页「查看本地收藏」入口 → Loading/空态/列表/错误重试/删除/返回首页）、手动录入本地曲目页面（收藏页「手动录入」入口）与本地音频库页面（首页「本地音频库」入口 → 通过系统文件选择器 `ACTION_OPEN_DOCUMENT` 单选导入单个音频、查看列表、确认后移除资源登记并释放读取授权）。仅访问本机 Room 数据库与用户主动选择的 SAF URI，不包含平台同步、平台搜索、播放、文件复制/扫描或网络功能，不声明任何功能权限。
 
 ## Application 与 AppContainer 职责
 
@@ -20,8 +21,10 @@
 - **`AppContainer`**：接收 `Context` 并统一使用 `applicationContext`；通过线程安全的 `lazy` 延迟创建：
   - `database: MuseDatabase` —— 复用 `MuseDatabase.getInstance(context)` 单例；
   - `favoriteRepository: FavoriteRepository` —— 使用 `core-data` 的 `FavoriteRepositoryImpl(database)`；
-  - `addFavoriteUseCase: AddFavoriteUseCase`、`removeFavoriteUseCase: RemoveFavoriteUseCase`、`observeFavoritesUseCase: ObserveFavoritesUseCase`、`getFavoriteUseCase: GetFavoriteUseCase` —— 用例定义在 `core-domain`，构造时注入同一个 `favoriteRepository` 实例。
-- 同一 `AppContainer` 生命周期内重复获取返回同一实例；四个 UseCase 共用同一 Repository 实例，不各自创建仓库；Room 类型仅用于 `app`/`core-data`，不泄漏到 `core-domain`/`core-ui`。
+  - `localAudioRepository: LocalAudioRepository` —— `core-data` 的 `LocalAudioRepositoryImpl(database)`；
+  - `addFavoriteUseCase`、`removeFavoriteUseCase`、`observeFavoritesUseCase`、`getFavoriteUseCase` —— 构造时注入同一个 `favoriteRepository` 实例；
+  - `importLocalAudioUseCase: ImportLocalAudioUseCase` 与 `removeLocalAudioUseCase: RemoveLocalAudioUseCase` —— 应用级单例，构造时共享注入同一个 `LocalAudioOperationCoordinator` 实例，使导入与移除的授权检查/获取/释放及数据库变更在共享互斥锁内串行执行；同时注入 `localAudioRepository`、`AndroidUriPermissionGateway(applicationContext)` 与 `AndroidAudioMetadataReader(applicationContext)`（core-adapters）。
+- 同一 `AppContainer` 生命周期内重复获取返回同一实例；Room/适配器类型仅用于 `app`/`core-data`/`core-adapters`，不泄漏到 `core-domain`/`core-ui`。
 
 ## 访问方式
 
@@ -62,6 +65,11 @@ app/src/main/kotlin/
     ├── ui/favorites/LocalTrackEntryViewModelFactory.kt
     ├── ui/favorites/LocalTrackEntryScreen.kt
     ├── ui/favorites/LocalTrackFormValidator.kt
+    ├── ui/localaudio/LocalAudioViewModel.kt
+    ├── ui/localaudio/LocalAudioUiState.kt
+    ├── ui/localaudio/LocalAudioViewModelFactory.kt
+    ├── ui/localaudio/LocalAudioScreen.kt
+    ├── ui/localaudio/OpenLocalAudioContract.kt
     ├── ui/home/HomeScreen.kt
     └── ui/reserved/ReservedScreen.kt
 app/src/main/res/               # 应用名称、窗口主题（Light/Dark）

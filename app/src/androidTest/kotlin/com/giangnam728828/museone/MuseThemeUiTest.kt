@@ -27,7 +27,7 @@ class MuseThemeUiTest {
         composeRule.setContent {
             MuseTheme(darkTheme = darkTheme) {
                 CrystalFrostBackground {
-                    HomeScreen(onOpenFavorites = {}, onOpenReserved = {})
+                    HomeScreen(onOpenFavorites = {}, onOpenLocalAudio = {}, onOpenReserved = {})
                 }
             }
         }

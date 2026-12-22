@@ -76,6 +76,18 @@ class LocalAudioRepositoryInstrumentedTest {
     }
 
     @Test
+    fun findAudioFileByContentUri_matchesExactStoredUriOnly() = runBlocking {
+        val file = audioFile("audio-001", importedAt = 100L)
+        audioRepository.registerAudioFile(file).requireSuccess()
+
+        assertEquals(DomainResult.Success(file), audioRepository.findAudioFileByContentUri(file.contentUri))
+        assertEquals(
+            DomainResult.Success(null),
+            audioRepository.findAudioFileByContentUri("${file.contentUri}-other"),
+        )
+    }
+
+    @Test
     fun duplicateAudioRegistration_isIdempotentAndPreservesOriginal() = runBlocking {
         val original = audioFile("audio-001", importedAt = 100L)
         val duplicate = original.copy(displayName = "Changed", importedAtEpochMs = 999L)

@@ -23,6 +23,7 @@
 - **DAO**：`LocalAudioFileDao` 提供按 `audioId` 查询、插入（`OnConflictStrategy.IGNORE`）、按 `audioId` 删除与 `Flow` 观察（`importedAtEpochMs DESC, audioId DESC`）。
 - **Repository**：`LocalAudioRepositoryImpl` 通过 `LocalAudioTransactionRunner`（生产为 Room `withTransaction`）实现幂等注册（重复 `audioId` 返回既有记录）、查询/删除不存在返回 `DomainError.NotFound`、空白 `audioId` 返回 `DomainError.InvalidInput`、数据库异常统一映射为 `DomainError.Unavailable`（`CancellationException` 透传）；不记录用户音频 URI/标题日志，不执行文件 I/O、复制、扫描或 SAF 授权。
 - **Mapper**：`LocalAudioFileMapper` 完成 `LocalAudioFile` ↔ `LocalAudioFileEntity` 双向映射。
+- **contentUri 查询**：`LocalAudioFileDao.findByContentUri` 按完整 `contentUri` 精确匹配（`ORDER BY importedAtEpochMs DESC, audioId DESC LIMIT 1`）；`LocalAudioRepositoryImpl.findAudioFileByContentUri` 返回 `Success(file)` / `Success(null)`，空白返回 `InvalidInput`，异常映射为 `DomainError.Unavailable`。当前**未**为 `contentUri` 建数据库唯一索引，去重由应用层串行查询保证（不新增 Schema v3）。
 
 ## Schema 与迁移管理
 

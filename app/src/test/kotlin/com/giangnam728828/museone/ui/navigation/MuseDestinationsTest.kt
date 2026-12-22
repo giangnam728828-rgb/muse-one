@@ -18,6 +18,7 @@ class MuseDestinationsTest {
             MuseDestination.Home.route,
             MuseDestination.Favorites.route,
             MuseDestination.LocalTrackEntry.route,
+            MuseDestination.LocalAudioLibrary.route,
             MuseDestination.Reserved.route,
         )
         assertTrue(routes.all { it.isNotBlank() })
