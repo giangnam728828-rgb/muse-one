@@ -8,6 +8,8 @@ import com.giangnam728828.museone.coredata.local.LocalAudioRepositoryImpl
 import com.giangnam728828.museone.coredata.local.MuseDatabase
 import com.giangnam728828.museone.domain.favorite.FavoriteSource
 import com.giangnam728828.museone.domain.favorite.FavoriteTrackDraft
+import com.giangnam728828.museone.domain.localaudio.ImportLocalAudioUseCase
+import com.giangnam728828.museone.domain.localaudio.RemoveLocalAudioUseCase
 import com.giangnam728828.museone.domain.result.DomainResult
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -50,6 +52,17 @@ class AppContainerInstrumentedTest {
         val first = container.localAudioRepository
         assertTrue(first is LocalAudioRepositoryImpl)
         assertSame(first, container.localAudioRepository)
+    }
+
+    @Test
+    fun container_providesSingletonLocalAudioUseCases() {
+        val container = app.container
+        val importUseCase = container.importLocalAudioUseCase
+        val removeUseCase = container.removeLocalAudioUseCase
+        assertEquals(ImportLocalAudioUseCase::class.java, importUseCase.javaClass)
+        assertEquals(RemoveLocalAudioUseCase::class.java, removeUseCase.javaClass)
+        assertSame(importUseCase, container.importLocalAudioUseCase)
+        assertSame(removeUseCase, container.removeLocalAudioUseCase)
     }
 
     @Test
@@ -99,5 +112,12 @@ class AppContainerInstrumentedTest {
         val audioRepository = container.localAudioRepository
         assertTrue(container.isLocalAudioRepositoryInitialized)
         assertSame(audioRepository, container.localAudioRepository)
+        assertFalse(container.isImportLocalAudioUseCaseInitialized)
+        assertFalse(container.isRemoveLocalAudioUseCaseInitialized)
+
+        val importUseCase = container.importLocalAudioUseCase
+        assertTrue(container.isImportLocalAudioUseCaseInitialized)
+        assertFalse(container.isRemoveLocalAudioUseCaseInitialized)
+        assertSame(importUseCase, container.importLocalAudioUseCase)
     }
 }

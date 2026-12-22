@@ -20,6 +20,7 @@ import com.giangnam728828.museone.coreui.theme.MuseSpacing
 @Composable
 fun HomeScreen(
     onOpenFavorites: () -> Unit,
+    onOpenLocalAudio: () -> Unit,
     onOpenReserved: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -61,6 +62,13 @@ fun HomeScreen(
             modifier = Modifier.fillMaxWidth(),
         ) {
             Text(text = "查看本地收藏")
+        }
+
+        Button(
+            onClick = onOpenLocalAudio,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(text = "本地音频库")
         }
 
         OutlinedButton(

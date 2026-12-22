@@ -97,6 +97,48 @@ class LocalAudioRepositoryImplTest {
     }
 
     @Test
+    fun findAudioFileByContentUri_returnsExactMatchOrNull() = runBlocking {
+        val dao = FakeLocalAudioFileDao()
+        val repository = createRepository(dao)
+        val file = audioFile("audio-001", importedAt = 1_000L)
+        repository.registerAudioFile(file)
+
+        assertEquals(DomainResult.Success(file), repository.findAudioFileByContentUri(file.contentUri))
+        assertEquals(
+            DomainResult.Success(null),
+            repository.findAudioFileByContentUri("${file.contentUri}-other"),
+        )
+        assertEquals(
+            DomainResult.Success(null),
+            repository.findAudioFileByContentUri("content://muse/audio/missing"),
+        )
+
+        val blank = repository.findAudioFileByContentUri("   ")
+        assertTrue(blank is DomainResult.Failure)
+        assertTrue((blank as DomainResult.Failure).error is DomainError.InvalidInput)
+    }
+
+    @Test
+    fun findAudioFileByContentUri_mapsStorageErrorAndPropagatesCancellation() = runBlocking {
+        val dao = FakeLocalAudioFileDao()
+        val repository = createRepository(dao)
+        val cause = IllegalStateException("disk failure")
+
+        dao.findByContentUriError = cause
+        assertUnavailableWithCause(
+            repository.findAudioFileByContentUri("content://muse/audio/1"),
+            cause,
+        )
+
+        val cancellation = CancellationException("cancelled")
+        dao.findByContentUriError = cancellation
+        val thrown = runCatching {
+            repository.findAudioFileByContentUri("content://muse/audio/1")
+        }.exceptionOrNull()
+        assertTrue(thrown is CancellationException)
+    }
+
+    @Test
     fun registerAudioFile_runsInsideTransaction() = runBlocking {
         val dao = FakeLocalAudioFileDao()
         val runner = CountingTransactionRunner()
@@ -173,6 +215,7 @@ class LocalAudioRepositoryImplTest {
         var insertCalls = 0
         var deleteCalls = 0
         var findByError: Throwable? = null
+        var findByContentUriError: Throwable? = null
         var insertError: Throwable? = null
         var deleteError: Throwable? = null
         var observeError: Throwable? = null
@@ -180,6 +223,11 @@ class LocalAudioRepositoryImplTest {
         override suspend fun findByAudioId(audioId: String): LocalAudioFileEntity? {
             findByError?.let { throw it }
             return state.value.firstOrNull { it.audioId == audioId }
+        }
+
+        override suspend fun findByContentUri(contentUri: String): LocalAudioFileEntity? {
+            findByContentUriError?.let { throw it }
+            return state.value.firstOrNull { it.contentUri == contentUri }
         }
 
         override suspend fun insert(entity: LocalAudioFileEntity): Long {

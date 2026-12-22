@@ -12,6 +12,16 @@ interface LocalAudioFileDao {
     @Query("SELECT * FROM local_audio_files WHERE audioId = :audioId LIMIT 1")
     suspend fun findByAudioId(audioId: String): LocalAudioFileEntity?
 
+    @Query(
+        """
+        SELECT * FROM local_audio_files
+        WHERE contentUri = :contentUri
+        ORDER BY importedAtEpochMs DESC, audioId DESC
+        LIMIT 1
+        """,
+    )
+    suspend fun findByContentUri(contentUri: String): LocalAudioFileEntity?
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(entity: LocalAudioFileEntity): Long
 

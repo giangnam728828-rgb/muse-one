@@ -9,7 +9,7 @@
 - 定义 Music Broker 接口与基础用例结构（`MusicBroker`、`SearchMusicUseCase`、`PreparePlaybackUseCase`）；
 - 定义播放来源、播放请求、播放能力与播放控制器契约（`PlaybackSource`、`PlaybackRequest`，含 `PlaybackController.observeSnapshot(): Flow<PlaybackSnapshot>` 响应式状态观察）；
 - 定义数据仓库契约（`MusicRepository`、`ProviderCatalogRepository`、`FavoriteRepository`、`LocalAudioRepository`）；
-- 定义本地音频资源模型（`LocalAudioFile`）；
+- 定义本地音频资源模型（`LocalAudioFile`）及本地音频导入/移除契约与用例（`LocalAudioSelection`、`LocalAudioMetadata`、`UriPermissionGateway`、`AudioMetadataReader`、`ImportLocalAudioUseCase`、`RemoveLocalAudioUseCase`）；
 - 定义本地收藏领域模型（`FavoriteSource`、`FavoriteTrackDraft`、`FavoriteTrack`，可选 `localAudioId` 关联本地音频）与业务用例；
 - 定义领域结果类型与错误类型（`DomainResult`、`DomainError`）。
 
@@ -69,6 +69,13 @@ core-domain/src/test/kotlin/  # 纯 JVM 单元测试
 - 删除音频资源保留关联收藏：仅将收藏的 `localAudioId` 置空，不删除用户收藏元数据（数据库外键 `ON DELETE SET NULL`）。
 - `FavoriteTrackDraft` / `FavoriteTrack` 增加可选 `localAudioId`：普通手动录入收藏为 `null`；`FavoriteSource.Local` 可关联有效音频；`FavoriteSource.Provider` **不得**关联本地音频（构造校验拒绝）；`FavoriteSource.Local` 仍表示本地元数据来源，不得替换为音频 URI；不得把 `contentUri` 写入 `artworkUri`。
 - 导入音频资源不自动创建收藏；既有收藏来源身份与幂等规则保持不变。
+
+## 本地音频导入与移除用例（LOCAL-AUDIO-IMPORT-01）
+
+- `LocalAudioRepository` 新增 `findAudioFileByContentUri(contentUri)`：按完整 `contentUri` 精确匹配返回 `Success(file)` 或 `Success(null)`；空白返回 `InvalidInput`。当前 Schema v2 无 `contentUri` 唯一索引，去重为应用层串行查询策略。
+- `UriPermissionGateway`：`hasPersistedReadPermission`、`takePersistedReadPermission`、`releasePersistedReadPermission`（仅读取授权；释放已不存在的授权按幂等成功）；`AudioMetadataReader`：`readMetadata(contentUri)` 返回 `LocalAudioMetadata(displayName, mimeType?, durationMs?, titleFallback)`。
+- `ImportLocalAudioUseCase`：校验 `content://` 与授权 flags → `findAudioFileByContentUri`（已有记录且授权存在直接复用；授权丢失时用本次选择重取授权后复用）→ 取得持久读取授权 → 读取元数据 → 生成稳定 `audioId`（默认 UUID）→ `registerAudioFile`。通过单例内 `Mutex` 串行化并发导入。取得授权后任意失败（元数据/注册/异常）均尽力释放授权；协程取消在 `NonCancellable` 中清理后重新抛出 `CancellationException`；清理失败不覆盖原始失败语义且不记录 URI/异常内容。
+- `RemoveLocalAudioUseCase`：先查记录 → 若仍持有持久读取授权则释放（失败则停止并保留记录；已不存在按幂等成功）→ 再调用 `removeAudioFile`；数据库删除失败时授权已释放，重试时授权不存在仍可完成删除。仅移除资源登记并释放授权，不删除设备音频文件，关联收藏保留。
 
 ## 本地收藏领域用例层（FAVORITES-USECASE-01）
 

@@ -7,7 +7,7 @@ PROVIDER-STATUS-01 建立的平台接入状态与能力声明契约、PLAYBACK-O
 LOCAL-LIBRARY-WIRING-01 建立的本地收藏应用装配、FAVORITES-USECASE-01 建立的本地收藏领域用例层、
 FAVORITES-USECASE-WIRING-01 建立的收藏 UseCase 应用层装配、FAVORITES-PRESENTATION-01 建立的本地收藏
 Presentation 层（ViewModel + Compose 页面 + 导航入口）、FAVORITES-LOCAL-ENTRY-01 建立的手动录入本地曲目功能，
-以及 LOCAL-AUDIO-DATA-01 建立的本地音频资源模型与 Room Schema v2：
+LOCAL-AUDIO-DATA-01 建立的本地音频资源模型与 Room Schema v2，以及 LOCAL-AUDIO-IMPORT-01 建立的 SAF 本地音频导入与管理：
 Compose 主题与设计 Token、Navigation Compose 导航入口、纯 Kotlin 领域模块、Version Catalog、Room 本地数据库及模块依赖原则。
 当前**不包含真实音乐平台业务**（不接入音乐平台、不实现搜索、播放、账号登录或云端同步）。
 
@@ -57,8 +57,8 @@ graph TD
 | `domain.broker` | `MusicBroker`、`SearchMusicUseCase`、`PreparePlaybackUseCase` |
 | `domain.playback` | `PlaybackSource`、`PlaybackRequest`、`PlaybackCapability`、`PlaybackStatus`、`PlaybackSnapshot`、`PlaybackController` |
 | `domain.favorite` | `FavoriteSource`（`Provider` / `Local`）、`FavoriteTrackDraft`、`FavoriteTrack`（可选 `localAudioId`）、`AddFavoriteUseCase`、`RemoveFavoriteUseCase`、`ObserveFavoritesUseCase`、`GetFavoriteUseCase` |
-| `domain.localaudio` | `LocalAudioFile`（独立本地音频资源模型，`contentUri` 为纯字符串） |
-| `domain.repository` | `MusicRepository`、`ProviderCatalogRepository`、`FavoriteRepository`、`LocalAudioRepository` |
+| `domain.localaudio` | `LocalAudioFile`（独立本地音频资源模型，`contentUri` 为纯字符串）、`LocalAudioSelection`、`LocalAudioMetadata`、`UriPermissionGateway`、`AudioMetadataReader`、`ImportLocalAudioUseCase`、`RemoveLocalAudioUseCase` |
+| `domain.repository` | `MusicRepository`、`ProviderCatalogRepository`、`FavoriteRepository`、`LocalAudioRepository`（含 `findAudioFileByContentUri`） |
 | `domain.result` | `DomainResult`（Success/Failure）、`DomainError` 及 `map/onSuccess/onFailure` |
 
 `core-domain` 公开接口暴露 `Flow`，因此在 `core-domain/build.gradle.kts` 以 `api(libs.kotlinx.coroutines.core)` 声明生产 API 依赖。
@@ -164,6 +164,29 @@ FavoriteDao  ──►  MuseDatabase（version = 2，exportSchema = true，AutoM
 - **v1 → v2 迁移**：使用 Room `@Database(autoMigrations = [AutoMigration(from = 1, to = 2)])` 生成加性迁移：先创建 `local_audio_files` 表与索引，再重建 `favorite_tracks` 增加 `audioId` 及相关约束、复制既有收藏（旧记录 `audioId = NULL`）并重建原索引；无破坏性迁移配置。删除音频资源时关联收藏保留、`audioId` 自动置空。
 - **应用装配**：`AppContainer` 新增延迟初始化的 `localAudioRepository: LocalAudioRepository`（`LocalAudioRepositoryImpl(database)`），不引入 DI 框架，不在启动时扫描文件或初始化播放器。
 
+### 本地音频导入与管理（LOCAL-AUDIO-IMPORT-01）
+
+```
+UI（LocalAudioScreen / LocalAudioRoute）
+        │ OpenLocalAudioContract（ACTION_OPEN_DOCUMENT，单选、音频 MIME、保留结果 flags）
+        ▼
+LocalAudioViewModel（导入/移除状态 + observeAudioFiles Flow）
+        │
+        ├── ImportLocalAudioUseCase（应用容器单例，Mutex 串行 + contentUri 精确去重）
+        │        ├── LocalAudioRepository.findAudioFileByContentUri / registerAudioFile（core-data）
+        │        ├── UriPermissionGateway（core-adapters：AndroidUriPermissionGateway）
+        │        └── AudioMetadataReader（core-adapters：AndroidAudioMetadataReader）
+        └── RemoveLocalAudioUseCase（先释放读取授权，再删除资源登记）
+```
+
+- **SAF：** `OpenLocalAudioContract` 使用 `Intent.ACTION_OPEN_DOCUMENT` + `CATEGORY_OPENABLE`、`type="*/*"`、`EXTRA_MIME_TYPES`（audio/mpeg、mp4、aac、flac、x-flac、ogg、wav、x-wav、3gpp、webm）、`EXTRA_ALLOW_MULTIPLE=false`；`parseResult` 仅接受 `RESULT_OK` 且 `content://` 的单个结果并保留结果 Intent 原始 flags（取消/无效返回 null，不调用 ViewModel）。
+- **授权：** `AndroidUriPermissionGateway` 只检查/获取/释放 `FLAG_GRANT_READ_URI_PERMISSION`，不申请写入权限；释放已不存在的授权按幂等成功；异常转换为不含 URI/文件名的通用错误。`ImportLocalAudioUseCase` 校验 `content://`、读取授权 flag 与可持久化 flag 后才获取持久授权。
+- **去重：** 导入用例先按完整 `contentUri` 精确调用 `findAudioFileByContentUri`，已有记录且授权有效时直接复用；授权失效时重新取得授权并复用原记录，不新建资源。`ImportLocalAudioUseCase` 在 `AppContainer` 中为单例并通过内部 `Mutex` 串行化并发导入；当前 Schema v2 **没有** `contentUri` 唯一索引，去重为应用层串行查询策略（不做内容哈希/文件复制、不升级 Schema）。
+- **回滚：** 取得持久授权后元数据读取/数据库注册失败（或协程取消）时尽力释放本次授权；取消场景在 `NonCancellable` 中清理后重新抛出 `CancellationException`；清理失败不覆盖原始失败/取消，不记录 URI 或异常内容。
+- **元数据：** `AndroidAudioMetadataReader` 通过 `ContentResolver.getType`、`OpenableColumns.DISPLAY_NAME` 与 `MediaMetadataRetriever` 读取 `displayName`、`mimeType`、`durationMs`、`titleFallback`；显示名缺失使用「未命名音频」，嵌入标题缺失使用显示名，时长缺失/非法为 null，MIME 无法识别为 null，明确非音频 MIME 拒绝导入；嵌入式标签读取失败容忍为 null；`MediaMetadataRetriever` 在所有路径释放；资源不可访问返回通用失败（不泄露 URI/名称/异常）。不持久化 artist/album/artwork。
+- **移除：** `RemoveLocalAudioUseCase` 按 audioId 读取记录 → 若持有授权则先释放（失败则保留记录并返回通用失败）→ 授权已不存在按幂等成功 → 调用 `removeAudioFile`；数据库删除失败时保留可重试状态（授权已释放，重试跳过释放直接删除）。仅移除资源登记并释放 MUSE ONE 的授权，不删除设备上的音频文件；关联收藏保留，`favorite_tracks.audioId` 由外键 `ON DELETE SET NULL` 置空。
+- **UI 与装配：** 首页「本地音频库」入口 → `local_audio_library` 路由；`LocalAudioViewModel` 只依赖 `ImportLocalAudioUseCase`、`RemoveLocalAudioUseCase` 与 `LocalAudioRepository`，经 `LocalAudioViewModelFactory` 从 `AppContainer` 单例用例构造。页面包含「导入本地音频」按钮、「返回首页」、导入中/成功/失败提示、Loading/空态/列表/错误重试、标题兜底名/显示名/时长展示、移除确认对话框（取消不删除、确认调用移除）及移除状态提示；不提供播放或平台功能，不新增 Manifest 权限。
+
 ## 7. 本地收藏领域用例层（FAVORITES-USECASE-01）
 
 ```
@@ -267,8 +290,9 @@ AppContainer（app/di，应用依赖装配入口，接收 Context 并使用 appl
 ## 10. 测试结构
 
 - **JVM 单元测试**：
-  - `core-domain/src/test/kotlin`：领域模型校验、`DomainResult` 变换、基础用例逻辑、收藏模型/来源身份校验与隔离、收藏用例层（四个 UseCase 委托/错误透传/Flow 响应式）、平台接入状态与能力声明、播放状态观察契约、播放来源契约（Provider / LocalAudio 身份与 PlaybackRequest 携带两种来源）；
-  - `core-data/src/test/kotlin`：Domain ↔ Entity Mapper（含 `localAudioId` ↔ `audioId` 映射）、来源身份列映射与跨 Provider/Local 隔离、`LocalAudioRepositoryImpl` 注册/查询/删除/Flow/异常映射/取消传播；
+  - `core-domain/src/test/kotlin`：领域模型校验、`DomainResult` 变换、基础用例逻辑、收藏模型/来源身份校验与隔离、收藏用例层（四个 UseCase 委托/错误透传/Flow 响应式）、平台接入状态与能力声明、播放状态观察契约、播放来源契约、本地音频导入/移除用例（授权 flags、回滚、幂等复用、并发、取消清理、删除顺序与失败重试）；
+  - `core-data/src/test/kotlin`：Domain ↔ Entity Mapper（含 `localAudioId` ↔ `audioId` 映射）、来源身份列映射与跨 Provider/Local 隔离、`LocalAudioRepositoryImpl` 注册/查询/删除/Flow/异常映射/取消传播/`findAudioFileByContentUri`；
+  - `core-adapters/src/test/kotlin`：本地音频导入规则（content URI、MIME、显示名/标题兜底、时长解析）、`AndroidUriPermissionGateway`（仅读取授权、幂等释放、失败映射）、`AndroidAudioMetadataReader`（元数据、不可访问错误通用化、非音频拒绝）与 `AndroidAudioMetadataSource` 会话释放；
   - `app/src/test/kotlin`：导航路由定义校验、`AppContainer` 延迟初始化、Repository/UseCase 实例复用与四个 UseCase 委托同一 Fake 仓库（轻量接线测试）、
     `FavoritesViewModelTest`（12 项：初始 Loading、列表/空态/错误映射、重试重新订阅恢复、添加/删除事件与失败透传、防重复提交、取消传播、订阅共享与停止超时后重订阅）、
     `LocalTrackEntryViewModelTest`（19 项：初始表单、必填/时长校验与边界、trim/可选字段透传、UUID v4 与重复录入差异、Saved/Failed 事件、失败保留表单、Saving 防重、Draft 异常捕获、保存后观察 Flow 更新）。
@@ -276,15 +300,17 @@ AppContainer（app/di，应用依赖装配入口，接收 Context 并使用 appl
   - `core-data/src/androidTest/kotlin`：内存 Room 数据库的收藏添加/查询/删除/重复添加幂等/跨 Provider 隔离/Local 唯一性/列表排序/空库/唯一约束/Flow 观察；本地音频注册/查询/删除/幂等、外键约束、删除音频后收藏保留且 `audioId = NULL`；`MigrationTestHelper` 验证 v1/v2 Schema、v1 → v2 迁移旧数据保留与 v2 外键；
   - `app/src/androidTest/kotlin`：首页渲染、导航跳转与返回（含收藏页）、Light/Dark 主题渲染；本地收藏应用装配（Application 持有 Container、Container 提供并复用 Repository、复用应用级数据库单例、延迟初始化与收藏读写往返）；
     `FavoritesScreenTest`（Loading/空态/列表与来源展示/删除交互/Pending 禁用/错误重试/手动录入入口/返回）、
-    `LocalTrackEntryScreenTest`（录入页展示、必填与时长错误反馈、保存中禁用、保存成功反馈、提交错误、输入/保存/返回交互；均仅编译，需模拟器/真机执行）；
+    `LocalTrackEntryScreenTest`（录入页展示、必填与时长错误反馈、保存中禁用、保存成功反馈、提交错误、输入/保存/返回交互）、
+    `LocalAudioScreenTest`（本地音频页 Loading/空态/列表/错误重试、导入状态、移除确认/取消/禁用、返回交互）与
+    `OpenLocalAudioContractInstrumentedTest`（Picker Intent、MIME、单选、flags 保留、取消）；均仅编译，需模拟器/真机执行；
   - 当前 CI 环境无 Android 模拟器：CI 执行 `:core-domain:test`、`:core-data:testDebugUnitTest`、
-    `:app:testDebugUnitTest` 并编译 `:core-data:assembleDebugAndroidTest` 与 `:app:assembleDebugAndroidTest`，
+    `:core-adapters:testDebugUnitTest`、`:app:testDebugUnitTest` 并编译 `:core-data:assembleDebugAndroidTest` 与 `:app:assembleDebugAndroidTest`，
     不运行 `connectedDebugAndroidTest`；实际运行需模拟器或真机。
 
 ## 11. 已知限制
 
-- `core-adapters`、`core-player`、`core-auth` 目前仅完成依赖与基础结构，未实现真实平台/播放/登录业务；
-- `core-data` 已实现本地收藏与本地音频资源（Schema v2）Room 持久化，但无 SAF 导入、无音频文件复制/扫描、无 Media3 播放实现、无音乐平台接入、无云端同步；
+- `core-adapters` 已实现本地音频 SAF URI 读取授权与元数据读取适配，`core-player`、`core-auth` 仍为基础结构，均未实现真实平台/播放/登录业务；
+- `core-data` 已实现本地收藏与本地音频资源（Schema v2）Room 持久化；`app` 已实现 SAF 本地音频导入、列表与移除（不复制/扫描音频文件、不播放）；无 Media3 播放实现、无音乐平台接入、无云端同步；
 - 应用仅声明必要的 launcher Activity，Manifest 不主动声明任何功能权限（网络/存储/麦克风/位置等）；
 - 构建环境当前由 AGP 8.7.3 默认选择 Build-Tools 34.0.0（CI 预装 35.0.0）；如需强制固定
   Build-Tools 35.0.0，需主管 AI 另行授权调整模块 Gradle 配置。

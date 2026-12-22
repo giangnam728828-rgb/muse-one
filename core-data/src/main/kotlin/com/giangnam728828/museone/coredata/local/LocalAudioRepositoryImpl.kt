@@ -78,6 +78,15 @@ class LocalAudioRepositoryImpl internal constructor(
         }
     }
 
+    override suspend fun findAudioFileByContentUri(contentUri: String): DomainResult<LocalAudioFile?> {
+        if (contentUri.isBlank()) {
+            return DomainResult.Failure(DomainError.InvalidInput("contentUri must not be blank"))
+        }
+        return runStorage {
+            dao.findByContentUri(contentUri)?.let(LocalAudioFileMapper::toDomain)
+        }
+    }
+
     override fun observeAudioFiles(): Flow<DomainResult<List<LocalAudioFile>>> {
         return dao.observeAll()
             .map<List<LocalAudioFileEntity>, DomainResult<List<LocalAudioFile>>> { entities ->

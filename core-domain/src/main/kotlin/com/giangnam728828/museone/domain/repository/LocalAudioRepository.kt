@@ -22,6 +22,13 @@ interface LocalAudioRepository {
     suspend fun getAudioFile(audioId: String): DomainResult<LocalAudioFile>
 
     /**
+     * 按完整 contentUri 精确匹配查询已注册的本地音频资源；不存在返回 `Success(null)`。
+     *
+     * 当前数据库未对 contentUri 建唯一约束，导入去重由应用层串行查询保证。
+     */
+    suspend fun findAudioFileByContentUri(contentUri: String): DomainResult<LocalAudioFile?>
+
+    /**
      * 观察本地音频资源列表变化；按导入时间倒序、audioId 倒序稳定排序。
      */
     fun observeAudioFiles(): Flow<DomainResult<List<LocalAudioFile>>>
